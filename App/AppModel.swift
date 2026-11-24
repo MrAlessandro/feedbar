@@ -38,6 +38,8 @@ final class AppModel {
     private(set) var visibleItems: [FeedItem] = []
     private(set) var unreadCount = 0
     private(set) var feedTitles: [Feed.ID: String] = [:]
+    /// Site icons of the feeds that have one.
+    private(set) var feedIcons: [Feed.ID: NSImage] = [:]
     var filterFeedID: Feed.ID? {
         didSet { snapshotDidChange() }
     }
@@ -76,6 +78,9 @@ final class AppModel {
     @ObservationIgnored let widgetState: WidgetState
     @ObservationIgnored private let store: FeedStore
     @ObservationIgnored private let refresher: FeedRefresher
+    @ObservationIgnored private let favicons: FaviconStore
+    @ObservationIgnored private let faviconFetcher: FaviconFetcher
+    @ObservationIgnored private var isUpdatingIcons = false
     @ObservationIgnored private var scheduler: RefreshScheduler?
     @ObservationIgnored private var presenter: StorePresenter?
     @ObservationIgnored private var pendingReload: Task<Void, Never>?
@@ -98,6 +103,10 @@ final class AppModel {
         self.store = store
         self.storageWarning = warning
         self.refresher = FeedRefresher(store: store, fetcher: FeedFetcher(), state: widgetState)
+        self.favicons = FaviconStore(nextTo: store)
+        var iconFetching = FeedFetcher.Configuration()
+        iconFetching.maxResponseBytes = 1024 * 1024 // pages are read for their <link> tags only
+        self.faviconFetcher = FaviconFetcher(fetcher: FeedFetcher(configuration: iconFetching))
         self.refreshIntervalMinutes = widgetState.refreshIntervalMinutes
         self.markReadOnOpen = UserDefaults.standard.object(forKey: Keys.markReadOnOpen) as? Bool ?? true
         self.showUnreadCount = UserDefaults.standard.bool(forKey: Keys.showUnreadCount)
@@ -122,6 +131,7 @@ final class AppModel {
                 showUI() // first launch: go straight to "Add feed"
             }
             await refreshDueFeeds()
+            await updateIcons()
         }
     }
 
@@ -168,6 +178,7 @@ final class AppModel {
         let previous = snapshot
         snapshot = newSnapshot
         lastRefreshDate = ([widgetState.lastSuccessfulRefresh] + newSnapshot.feeds.map(\.lastFetchedAt)).compactMap { $0 }.max()
+        if newSnapshot.feeds.map(\.id) != previous.feeds.map(\.id) { loadIcons() }
         Log.store.debug("Showing \(newSnapshot.feeds.count) feeds, \(newSnapshot.items.count) items, \(self.unreadCount) unread")
         defer { hasShownSnapshot = true }
         guard hasShownSnapshot, newSnapshot.differsVisibly(from: previous) else { return false }
@@ -224,6 +235,7 @@ final class AppModel {
         if recovered, !reloaded {
             reloadWidgets(reason: "data is no longer stale")
         }
+        Task { await updateIcons() }
     }
 
     private func staleState(now: Date) -> (global: Bool, feeds: Set<Feed.ID>, freshFeeds: Set<Feed.ID>) {
@@ -274,10 +286,41 @@ final class AppModel {
 
     // MARK: - Feeds
 
-    func addFeed(_ input: String) async throws {
+    /// Adds the feed at `input`. For a web page that links several feeds, returns them to choose from.
+    func addFeed(_ input: String) async throws -> FeedRefresher.AddFeedOutcome {
         guard let url = FeedAddress.url(from: input) else { throw AddFeedInputError.invalidAddress }
-        _ = try await refresher.addFeed(url: url)
-        await reload(reason: "feed added")
+        return try await addFeed(url: url)
+    }
+
+    @discardableResult
+    func addFeed(url: URL, discoversFeeds: Bool = true) async throws -> FeedRefresher.AddFeedOutcome {
+        let outcome = try await refresher.addFeed(url: url, discoversFeeds: discoversFeeds)
+        if case .added = outcome {
+            await reload(reason: "feed added")
+            Task { await updateIcons() }
+        }
+        return outcome
+    }
+
+    /// Adds the feeds of an OPML file that aren't subscribed yet, then fetches them.
+    /// - Returns: How many feeds were added, and how many the file lists.
+    func importOPML(_ data: Data) async throws -> (added: Int, listed: Int) {
+        let outlines = try OPML.outlines(from: data)
+        let store = self.store
+        let (saved, added) = try await Self.background {
+            var added = 0
+            let saved = try store.mutate { added = $0.importFeeds(outlines).count }
+            return (saved, added)
+        }
+        show(saved, reason: "feeds imported")
+        if added > 0 {
+            Task { await refreshDueFeeds() } // the new feeds are due
+        }
+        return (added, outlines.count)
+    }
+
+    func exportOPML() -> OPMLDocument {
+        OPMLDocument(data: OPML.document(for: snapshot.feeds))
     }
 
     func renameFeed(_ id: Feed.ID, to name: String) async {
@@ -291,6 +334,7 @@ final class AppModel {
     func removeFeed(_ id: Feed.ID) async {
         if filterFeedID == id { filterFeedID = nil }
         await mutate(reason: "feed removed") { $0.removeFeed(id: id) }
+        favicons.removeIcon(for: id)
     }
 
     /// Applies a longer refresh interval right away. A shorter one takes effect after each feed's
@@ -312,6 +356,33 @@ final class AppModel {
             show(try await Self.background { try store.mutate(body) }, reason: reason)
         } catch {
             Log.store.error("Could not save (\(reason, privacy: .public)): \(error.localizedDescription, privacy: .public)")
+        }
+    }
+
+    // MARK: - Site icons
+
+    /// Fetches site icons that are missing or due for a check, then shows the ones that changed,
+    /// in the app and in widgets.
+    private func updateIcons() async {
+        guard !isUpdatingIcons, isNetworkAvailable, !snapshot.feeds.isEmpty else { return }
+        isUpdatingIcons = true
+        defer { isUpdatingIcons = false }
+        let changed = await faviconFetcher.updateIcons(for: snapshot.feeds, in: favicons)
+        guard changed > 0 else { return }
+        loadIcons()
+        reloadWidgets(reason: "site icons changed")
+    }
+
+    /// Reads the stored icons of the current feeds (small PNG files) off the main actor.
+    private func loadIcons() {
+        let favicons = self.favicons
+        let feedIDs = snapshot.feeds.map(\.id)
+        Task {
+            let icons = (try? await Self.background {
+                Dictionary(feedIDs.compactMap { id in favicons.iconData(for: id).map { (id, $0) } }, uniquingKeysWith: { first, _ in first })
+            }) ?? [:]
+            feedIcons = icons.compactMapValues(NSImage.init(data:))
+            Log.app.debug("Loaded \(self.feedIcons.count) site icons")
         }
     }
 

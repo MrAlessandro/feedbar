@@ -6,11 +6,14 @@ public struct FetchRequest: Sendable, Hashable {
     public var url: URL
     public var etag: String?
     public var lastModified: String?
+    /// The `Accept` header; feeds by default.
+    public var accept: String
 
-    public init(url: URL, etag: String? = nil, lastModified: String? = nil) {
+    public init(url: URL, etag: String? = nil, lastModified: String? = nil, accept: String = FeedFetcher.acceptHeader) {
         self.url = url
         self.etag = etag
         self.lastModified = lastModified
+        self.accept = accept
     }
 
     public init(feed: Feed) {
@@ -128,7 +131,7 @@ public final class FeedFetcher: Sendable {
         var urlRequest = URLRequest(url: request.url)
         urlRequest.httpMethod = "GET"
         urlRequest.setValue(configuration.userAgent, forHTTPHeaderField: "User-Agent")
-        urlRequest.setValue(Self.acceptHeader, forHTTPHeaderField: "Accept")
+        urlRequest.setValue(request.accept, forHTTPHeaderField: "Accept")
         if let etag = request.etag { urlRequest.setValue(etag, forHTTPHeaderField: "If-None-Match") }
         if let lastModified = request.lastModified { urlRequest.setValue(lastModified, forHTTPHeaderField: "If-Modified-Since") }
 

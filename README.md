@@ -4,8 +4,10 @@ A small native macOS menu bar reader for RSS 2.0, RSS 1.0 (RDF), Atom and JSON F
 widgets for the desktop and Notification Center.
 
 - **Menu bar app** (no Dock icon): latest headlines, unread state, feed management, polite polling.
+  Add a feed by its address or by a website's address, and import or export OPML subscription lists.
 - **Widgets** in four sizes: headlines for all feeds or one feed, with Refresh, paging and Mark All
   Read buttons. Clicking a headline opens it in your browser and marks it read.
+- **Site icons** next to feed names, in the app and in widgets.
 
 Requires macOS 14 or later. No third-party dependencies.
 
@@ -55,7 +57,9 @@ then notes that it picked the first of several matching destinations.
 1. Select the **FeedBar** scheme and run it from Xcode (signed with your team).
 2. The menu bar shows a radio-waves icon. On first launch with no feeds, Settings opens on the **Feeds**
    tab: paste a feed address and press Add. FeedBar fetches it once to validate it. `feed://` URLs and
-   addresses without a scheme work too.
+   addresses without a scheme work too. A website's address works as well: FeedBar adds the feed the page
+   links to, or asks which one when it links several. **Import…** and **Export…** read and write OPML
+   files, the format other feed readers use.
 3. Add widgets: right-click the desktop → **Edit Widgets…** → FeedBar. Configure a widget (right-click →
    **Edit "FeedBar"**) to show one feed or only unread items.
 
@@ -109,6 +113,15 @@ Widget/            Provider (AppIntentTimelineProvider) · family views
   Widget buttons run App Intents in the widget extension, and WidgetKit reloads the tapped widget
   afterwards. The app watches the store with an `NSFilePresenter`, so the popover updates immediately and
   the other widgets are reloaded too.
+- **Adding feeds.** When an address turns out to be a web page, FeedBar reads the page's
+  `<link rel="alternate">` tags for RSS, Atom and JSON Feed. Comment feeds are listed last.
+- **OPML.** Import adds the listed feeds that aren't subscribed yet; folders are flattened. A feed's name
+  from the file becomes its custom name, and is dropped on the first fetch if it matches the feed's own
+  title. Export writes OPML 2.0 with each feed's display name and site.
+- **Site icons.** After each refresh, the app looks for missing icons and checks existing ones weekly. It
+  reads the site's `apple-touch-icon` or `<link rel="icon">`, falling back to `/favicon.ico`, and stores a
+  PNG of at most 64 px in a `Favicons` folder next to the store. The widget reads these files
+  synchronously while it builds its timeline. Sites without a usable icon are asked again after a day.
 - **URLs.** Widgets talk to the app through `feedbar://open?item=<percent-encoded id>` (open the article,
   and mark it read unless *Mark articles as read when opened* is off) and `feedbar://app` (open FeedBar).
   Unknown URLs are logged and ignored.
@@ -131,8 +144,9 @@ Widget/            Provider (AppIntentTimelineProvider) · family views
   `_XCWidgetFamily` in the scheme to try other sizes). The widget only shows data when the App Group
   works, so sign both targets with your team. Xcode previews of all four sizes, using sample data, are
   in `Widget/FeedBarWidgetBundle.swift`.
-- **Where data lives.** `~/Library/Group Containers/<App Group id>/feedbar-store.json`, plus the App
-  Group defaults suite for `WidgetState`. To start over, quit FeedBar and delete that file.
+- **Where data lives.** `~/Library/Group Containers/<App Group id>/feedbar-store.json`, site icons in the
+  `Favicons` folder beside it, plus the App Group defaults suite for `WidgetState`. To start over, quit
+  FeedBar and delete the file and the folder.
 - **Unsigned or misconfigured builds.** If the App Group container can't be used, the app keeps working
   with a private store (in its own container, or `~/Library/Application Support/FeedBar` when it isn't
   sandboxed). The popover then shows a warning, because widgets can't see that data: they show "FeedBar
@@ -143,8 +157,10 @@ Widget/            Provider (AppIntentTimelineProvider) · family views
 1. Set `DEVELOPMENT_TEAM` and `BUNDLE_ID_PREFIX` in `Config/Local.xcconfig`, run `xcodegen generate`, then
    run the FeedBar scheme from Xcode.
 2. Add 3–4 real feeds, for example `https://hnrss.org/frontpage` (RSS), `https://xkcd.com/atom.xml` (Atom)
-   and `https://www.jsonfeed.org/feed.json` (JSON Feed). Also add a broken one, such as
-   `https://example.com/nope`, to see the error state.
+   and `https://www.jsonfeed.org/feed.json` (JSON Feed). Add a website too (`https://daringfireball.net`
+   finds its feed; `https://xkcd.com` offers a choice), and a broken one such as `https://example.com/nope`
+   to see the error state. Export the list with **Export…** and import it again with **Import…**: nothing
+   new is added. Site icons appear next to feed names shortly after a refresh.
 3. Right-click the desktop → Edit Widgets → add FeedBar in each size; configure one for a single feed and
    one with *Unread Only*.
 4. Verify:
@@ -179,16 +195,22 @@ Widget/            Provider (AppIntentTimelineProvider) · family views
 | — | Backoff counts the current failure, so the first retry is after 30 min. Server hints (ttl, max-age, Retry-After) are capped at 24 h. | Interpretation of `2^failures`; avoids absurd hints. |
 | — | The popover also has *Mark All Read*. | Mirrors the widget button. |
 | Optional unread badge (also listed in Phase 6) | Implemented with the other General settings in Phase 3. | It's one of the General settings in §7. |
-
-Phase 6 (feed discovery, OPML import/export, favicon cache) has not been started.
+| Discovery: `<link rel="alternate">` with the three feed types | Also accepts `application/rdf+xml` (RSS 1.0) and `rel="feed"`. Plain `application/json` is ignored. One linked feed is added directly; several are offered in a picker. | WordPress links its REST API as `application/json` on every page, and that isn't a feed. |
+| — | The app gets the `com.apple.security.files.user-selected.read-write` entitlement and declares the `org.opml.opml` file type. | The sandboxed app needs them for the OPML open and save panels. |
+| Favicons loaded synchronously by the widget | The provider reads the PNGs while building the entry and passes the bytes to the views. On macOS 15+, icons are desaturated in tinted and clear widget styles. | The views stay free of I/O. Desaturated icons look better than a solid tint. |
 
 ## Verification status
 
-- `swift test --package-path Packages/FeedKit`: 106 tests pass. They cover all fixture formats, date
+- `swift test --package-path Packages/FeedKit`: 128 tests pass. They cover all fixture formats, date
   variants, HTML to text, identity, merge and retention, scheduling math, the store (including
   concurrent writers and corrupt files), the fetcher against a stubbed `URLProtocol` (200, 304, 301,
   308 → 307, 429, 503, 404, oversize, timeout, cancellation, offline, malformed headers), and the
-  refresher (deadlines, overlapping refreshes, offline, truncated and empty documents).
+  refresher (deadlines, overlapping refreshes, offline, truncated and empty documents). Phase 6 added
+  tests for feed discovery, OPML parsing, export and import, the favicon store, and image normalization
+  and icon lookup.
+- Discovery and site icons were also run against live sites. daringfireball.net resolved to its feed,
+  xkcd.com and jsonfeed.org offered a choice, example.com reported that it has no feed, and real icons
+  were stored as 64 px PNGs.
 - An independent review of FeedKit and of the app and widget found several defects, and they have been
   fixed. The worst was a crash on a malformed `Cache-Control` header. Others were read items coming back
   unread, double polling by overlapping refreshes, backoff piling up while offline, and widget rows

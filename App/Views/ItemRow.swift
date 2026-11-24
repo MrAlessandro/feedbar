@@ -1,9 +1,11 @@
+import AppKit
 import FeedKit
 import SwiftUI
 
 struct ItemRow: View {
     let item: FeedItem
     let feedTitle: String
+    let feedIcon: NSImage?
 
     var body: some View {
         HStack(alignment: .top, spacing: 8) {
@@ -18,12 +20,15 @@ struct ItemRow: View {
                     .foregroundStyle(item.isRead ? .secondary : .primary)
                     .lineLimit(2)
                     .multilineTextAlignment(.leading)
-                TimelineView(.periodic(from: .now, by: 60)) { context in
-                    Text(metadata(now: context.date))
+                HStack(spacing: 4) {
+                    FeedIcon(image: feedIcon, size: 12)
+                    TimelineView(.periodic(from: .now, by: 60)) { context in
+                        Text(metadata(now: context.date))
+                    }
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
                 }
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
             }
             Spacer(minLength: 0)
         }

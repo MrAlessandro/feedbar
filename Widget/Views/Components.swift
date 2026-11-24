@@ -1,3 +1,4 @@
+import AppKit
 import FeedKit
 import SwiftUI
 import WidgetKit
@@ -39,9 +40,39 @@ struct FeedTitle: View {
             Text(entry.title)
                 .lineLimit(1)
         } icon: {
-            Image(systemName: "dot.radiowaves.up.forward")
+            if entry.feedIcon != nil {
+                WidgetFeedIcon(data: entry.feedIcon, size: 14)
+            } else {
+                Image(systemName: "dot.radiowaves.up.forward")
+            }
         }
         .widgetAccentable()
+    }
+}
+
+/// A feed's site icon from the App Group's favicon cache; nothing when there is none.
+struct WidgetFeedIcon: View {
+    let data: Data?
+    var size: CGFloat = 10
+
+    var body: some View {
+        if let data, let image = NSImage(data: data) {
+            icon(Image(nsImage: image).resizable())
+                .aspectRatio(contentMode: .fit)
+                .frame(width: size, height: size)
+                .clipShape(RoundedRectangle(cornerRadius: size * 0.2, style: .continuous))
+                .accessibilityHidden(true)
+        }
+    }
+
+    /// With a tinted or clear widget style, show the icon desaturated rather than as a solid tint.
+    @ViewBuilder
+    private func icon(_ image: Image) -> some View {
+        if #available(macOS 15, *) {
+            image.widgetAccentedRenderingMode(.desaturated)
+        } else {
+            image
+        }
     }
 }
 
@@ -182,6 +213,10 @@ struct ItemMetadata: View {
     var body: some View {
         HStack(spacing: 0) {
             if entry.isAllFeeds {
+                if item.icon != nil {
+                    WidgetFeedIcon(data: item.icon)
+                        .padding(.trailing, 3)
+                }
                 Text(item.source)
                     .truncationMode(.tail)
                 Text(" · ")

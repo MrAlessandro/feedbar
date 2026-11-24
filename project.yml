@@ -31,6 +31,8 @@ targets:
       properties:
         com.apple.security.app-sandbox: true
         com.apple.security.network.client: true
+        # OPML import and export through the open and save panels.
+        com.apple.security.files.user-selected.read-write: true
         com.apple.security.application-groups:
           - "$(TeamIdentifierPrefix)$(BUNDLE_ID_PREFIX).feedbar"
     info:
@@ -48,6 +50,13 @@ targets:
         CFBundleURLTypes:
           - CFBundleURLName: "$(BUNDLE_ID_PREFIX).feedbar"
             CFBundleURLSchemes: [feedbar]
+        UTImportedTypeDeclarations:
+          - UTTypeIdentifier: org.opml.opml
+            UTTypeDescription: OPML Subscription List
+            UTTypeConformsTo: [public.xml]
+            UTTypeTagSpecification:
+              public.filename-extension: [opml]
+              public.mime-type: [text/x-opml]
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: "$(BUNDLE_ID_PREFIX).feedbar"

@@ -328,7 +328,10 @@ import Testing
             request.url?.path() == "/page" ? .ok(try! Fixture.data("not-a-feed.html")) : .ok(Self.rss(["a", "b", "c"]))
         }
         let url = URL(string: "https://\(host)/feed")!
-        let feed = try await harness.refresher.addFeed(url: url)
+        guard case .added(let feed) = try await harness.refresher.addFeed(url: url) else {
+            Issue.record("expected the feed to be added")
+            return
+        }
         #expect(feed.title == "Stub Feed")
         let snapshot = try harness.store.load()
         #expect(snapshot.feeds.map(\.id) == [feed.id])
@@ -338,8 +341,58 @@ import Testing
         await #expect(throws: FeedRefresher.AddFeedError.alreadySubscribed) {
             _ = try await harness.refresher.addFeed(url: url)
         }
-        await #expect(throws: FeedParserError.notAFeed) {
+        await #expect(throws: FeedRefresher.AddFeedError.noFeedFound, "a page without feed links") {
             _ = try await harness.refresher.addFeed(url: URL(string: "https://\(host)/page")!)
         }
+    }
+
+    @Test func addFeedDiscoversTheFeedOfAWebPage() async throws {
+        let harness = try Harness()
+        defer { harness.cleanUp() }
+        // Unquoted attributes make this invalid XML, as most real pages are.
+        let page = "<!DOCTYPE html><html lang=en><head><link rel=alternate type=application/rss+xml href=/feed.xml></head><body><p>Hi<br></body></html>"
+        let host = StubURLProtocol.register { request in
+            request.url?.path() == "/feed.xml" ? .ok(Self.rss(["a"])) : .ok(Data(page.utf8), headers: ["Content-Type": "text/html"])
+        }
+        guard case .added(let feed) = try await harness.refresher.addFeed(url: URL(string: "https://\(host)/")!) else {
+            Issue.record("expected the linked feed to be added")
+            return
+        }
+        #expect(feed.url == URL(string: "https://\(host)/feed.xml"))
+        #expect(StubURLProtocol.requests(for: host).map { $0.url?.path() } == ["/", "/feed.xml"])
+    }
+
+    @Test func addFeedOffersAChoiceWhenAPageLinksSeveralFeeds() async throws {
+        let harness = try Harness()
+        defer { harness.cleanUp() }
+        let page = """
+        <html><head>
+        <link rel="alternate" type="application/rss+xml" title="Comments" href="/comments.xml">
+        <link rel="alternate" type="application/atom+xml" title="Posts" href="/atom.xml">
+        </head></html>
+        """
+        let host = StubURLProtocol.register { _ in .ok(Data(page.utf8), headers: ["Content-Type": "text/html; charset=utf-8"]) }
+        let outcome = try await harness.refresher.addFeed(url: URL(string: "https://\(host)/")!)
+        #expect(outcome == .choose([
+            DiscoveredFeed(url: URL(string: "https://\(host)/atom.xml")!, title: "Posts"),
+            DiscoveredFeed(url: URL(string: "https://\(host)/comments.xml")!, title: "Comments"),
+        ]))
+        #expect(try harness.store.load().feeds.isEmpty)
+    }
+
+    @Test func importedCustomTitlesMatchingTheFeedAreDropped() async throws {
+        let harness = try Harness()
+        defer { harness.cleanUp() }
+        let host = StubURLProtocol.register { request in .ok(Self.rss(["a"])) }
+        try harness.store.mutate { snapshot in
+            _ = snapshot.importFeeds([
+                OPML.Outline(title: "Stub Feed", feedURL: URL(string: "https://\(host)/same")!, siteURL: nil),
+                OPML.Outline(title: "My Name", feedURL: URL(string: "https://\(host)/renamed")!, siteURL: nil),
+            ])
+        }
+        _ = await harness.refresher.refresh()
+        let feeds = try harness.store.load().feeds
+        #expect(feeds.map(\.customTitle) == [nil, "My Name"])
+        #expect(feeds.map(\.displayTitle) == ["Stub Feed", "My Name"])
     }
 }

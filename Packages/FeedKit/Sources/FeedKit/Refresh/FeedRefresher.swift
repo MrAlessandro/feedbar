@@ -106,16 +106,27 @@ public struct FeedRefresher: Sendable {
 
     public enum AddFeedError: Error, Equatable, LocalizedError {
         case alreadySubscribed
+        case noFeedFound
 
         public var errorDescription: String? {
             switch self {
             case .alreadySubscribed: "You're already subscribed to this feed."
+            case .noFeedFound: "This page doesn't link to an RSS, Atom or JSON feed."
             }
         }
     }
 
+    public enum AddFeedOutcome: Sendable, Equatable {
+        case added(Feed)
+        /// The address is a web page that links several feeds: add one with `addFeed(url:)`.
+        case choose([DiscoveredFeed])
+    }
+
     /// Validates `url` by fetching and parsing it once, then saves the feed with its items.
-    public func addFeed(url: URL) async throws -> Feed {
+    ///
+    /// When `url` is a web page rather than a feed, the feeds it links are used instead: a single
+    /// one is added right away, several are returned to choose from.
+    public func addFeed(url: URL, discoversFeeds: Bool = true) async throws -> AddFeedOutcome {
         guard try !store.load().feeds.contains(where: { $0.url == url }) else {
             throw AddFeedError.alreadySubscribed
         }
@@ -123,7 +134,18 @@ public struct FeedRefresher: Sendable {
         guard case .content(let data, let contentType) = response.body else {
             throw FetchError(kind: .invalidResponse)
         }
-        let parsed = try parser.parse(data, contentType: contentType, baseURL: response.finalURL)
+        let parsed: ParsedFeed
+        do {
+            parsed = try parser.parse(data, contentType: contentType, baseURL: response.finalURL)
+        } catch where discoversFeeds && error is FeedParserError && FeedDiscovery.looksLikeHTML(data, contentType: contentType) {
+            let candidates = FeedDiscovery.feeds(inHTML: data, baseURL: response.finalURL)
+            Log.fetch.info("\(url.absoluteString, privacy: .public) is a web page linking \(candidates.count) feeds")
+            switch candidates.count {
+            case 0: throw AddFeedError.noFeedFound
+            case 1: return try await addFeed(url: candidates[0].url, discoversFeeds: false)
+            default: return .choose(candidates)
+            }
+        }
         let fetchedAt = now()
         let feedURL = response.permanentRedirectURL ?? url
         let feed = Feed(
@@ -150,7 +172,7 @@ public struct FeedRefresher: Sendable {
             snapshot.items.sort(by: FeedItem.displayOrder)
         }
         Log.fetch.info("Added feed \(feed.url.absoluteString, privacy: .public) with \(parsed.items.count) items")
-        return feed
+        return .added(feed)
     }
 
     // MARK: - Fetching
@@ -299,6 +321,9 @@ public struct FeedRefresher: Sendable {
                 feed.lastModified = parsed.isPartial ? nil : response.lastModified
                 feed.ttlMinutes = parsed.ttlMinutes
                 if let title = parsed.title { feed.title = title }
+                // A custom name equal to the feed's own (typical after an OPML import) adds
+                // nothing, and would hide the publisher's later renames.
+                if feed.customTitle == feed.title { feed.customTitle = nil }
                 if let siteURL = parsed.siteURL { feed.siteURL = siteURL }
                 let merge = FeedMerger.merge(
                     parsed.items,

@@ -37,7 +37,7 @@ struct PopoverView: View {
                 Button {
                     model.open(item)
                 } label: {
-                    ItemRow(item: item, feedTitle: model.feedTitles[item.feedID] ?? "")
+                    ItemRow(item: item, feedTitle: model.feedTitles[item.feedID] ?? "", feedIcon: model.feedIcons[item.feedID])
                 }
                 .buttonStyle(.plain)
                 .contextMenu { ItemContextMenu(item: item) }

@@ -8,10 +8,12 @@ struct FeedEntity: AppEntity {
 
     let id: UUID
     let title: String
+    let icon: Data?
 
-    init(feed: Feed) {
+    init(feed: Feed, icon: Data? = nil) {
         id = feed.id
         title = feed.displayTitle
+        self.icon = icon
     }
 
     /// Stands in for a feed that was removed, so a widget configured for it can say so instead of
@@ -19,22 +21,29 @@ struct FeedEntity: AppEntity {
     init(removedFeedID id: UUID) {
         self.id = id
         title = "Removed Feed"
+        icon = nil
     }
 
     var displayRepresentation: DisplayRepresentation {
-        DisplayRepresentation(title: "\(title)")
+        DisplayRepresentation(title: "\(title)", image: icon.map { DisplayRepresentation.Image(data: $0) })
     }
 }
 
 struct FeedEntityQuery: EntityQuery {
     func entities(for identifiers: [FeedEntity.ID]) async throws -> [FeedEntity] {
-        let feeds = try AppGroup.store().load().feeds
+        let entities = try allFeeds()
         return identifiers.map { id in
-            feeds.first { $0.id == id }.map(FeedEntity.init(feed:)) ?? FeedEntity(removedFeedID: id)
+            entities.first { $0.id == id } ?? FeedEntity(removedFeedID: id)
         }
     }
 
     func suggestedEntities() async throws -> [FeedEntity] {
-        try AppGroup.store().load().feeds.map(FeedEntity.init(feed:))
+        try allFeeds()
+    }
+
+    private func allFeeds() throws -> [FeedEntity] {
+        let store = try AppGroup.store()
+        let favicons = FaviconStore(nextTo: store)
+        return try store.load().feeds.map { FeedEntity(feed: $0, icon: favicons.iconData(for: $0.id)) }
     }
 }

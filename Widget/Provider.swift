@@ -25,6 +25,8 @@ struct FeedEntry: TimelineEntry {
     var lastUpdated: Date?
     var isStale = false
     var errorHint: String?
+    /// Site icon of the configured feed (single-feed widgets).
+    var feedIcon: Data?
 
     var hasPrevious: Bool { page > 0 }
     var hasNext: Bool { page + 1 < pageCount }
@@ -39,6 +41,8 @@ struct WidgetItem: Identifiable, Hashable {
     let isRead: Bool
     /// `feedbar://open?item=…`
     let url: URL
+    /// Site icon of the item's feed: a small PNG from the App Group's favicon cache.
+    var icon: Data?
 }
 
 struct Provider: AppIntentTimelineProvider {
@@ -96,31 +100,36 @@ extension FeedEntry {
     }
 
     static func make(configuration: SelectFeedIntent, family: WidgetFamily, now: Date) -> FeedEntry {
-        let snapshot: StoreSnapshot?
+        let loaded: (snapshot: StoreSnapshot, favicons: FaviconStore)?
         do {
-            snapshot = try AppGroup.store().load()
+            let store = try AppGroup.store()
+            loaded = (try store.load(), FaviconStore(nextTo: store))
         } catch {
             Log.widget.error("Store unavailable: \(error.localizedDescription, privacy: .public)")
-            snapshot = nil
+            loaded = nil
         }
         return make(
             filter: configuration.filter,
             configuredTitle: configuration.feed?.title,
             family: family,
             now: now,
-            snapshot: snapshot,
-            state: AppGroup.widgetState
+            snapshot: loaded?.snapshot,
+            state: AppGroup.widgetState,
+            icon: { loaded?.favicons.iconData(for: $0) }
         )
     }
 
-    /// - Parameter snapshot: `nil` when the shared store can't be read.
+    /// - Parameters:
+    ///   - snapshot: `nil` when the shared store can't be read.
+    ///   - icon: Reads a feed's icon; synchronous, since the PNGs are tiny local files.
     static func make(
         filter: FeedFilter,
         configuredTitle: String?,
         family: WidgetFamily,
         now: Date,
         snapshot: StoreSnapshot?,
-        state: WidgetState
+        state: WidgetState,
+        icon: (Feed.ID) -> Data? = { _ in nil }
     ) -> FeedEntry {
         var entry = FeedEntry(
             date: now,
@@ -148,6 +157,7 @@ extension FeedEntry {
             feeds = [feed]
             entry.title = feed.displayTitle
             entry.lastUpdated = feed.lastFetchedAt
+            entry.feedIcon = icon(feed.id)
         } else {
             feeds = snapshot.feeds
             entry.lastUpdated = ([state.lastSuccessfulRefresh] + feeds.map(\.lastFetchedAt)).compactMap { $0 }.max()
@@ -170,6 +180,7 @@ extension FeedEntry {
         entry.pageCount = page.pageCount
 
         let titles = Dictionary(snapshot.feeds.map { ($0.id, $0.displayTitle) }, uniquingKeysWith: { first, _ in first })
+        let icons = Dictionary(Set(page.items.map(\.feedID)).map { ($0, icon($0)) }, uniquingKeysWith: { first, _ in first })
         entry.items = page.items.map { item in
             WidgetItem(
                 id: item.id,
@@ -178,7 +189,8 @@ extension FeedEntry {
                 date: item.sortDate,
                 summary: item.summary,
                 isRead: item.isRead,
-                url: DeepLink.openItem(item.id).url
+                url: DeepLink.openItem(item.id).url,
+                icon: icons[item.feedID] ?? nil
             )
         }
         return entry
