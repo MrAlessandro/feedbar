@@ -1,0 +1,4 @@
+// Copy to Config/Local.xcconfig (git-ignored) and fill in your values, then run `xcodegen generate`.
+// The App Group identifier is derived from these: $(TeamIdentifierPrefix)$(BUNDLE_ID_PREFIX).feedbar
+DEVELOPMENT_TEAM = XXXXXXXXXX
+BUNDLE_ID_PREFIX = com.example

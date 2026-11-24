@@ -1,0 +1,118 @@
+name: FeedBar
+options:
+  deploymentTarget:
+    macOS: "14.0"
+  createIntermediateGroups: true
+  developmentLanguage: en
+configFiles:
+  Debug: Config/Local.xcconfig
+  Release: Config/Local.xcconfig
+settings:
+  base:
+    SWIFT_VERSION: "6.0"
+    MARKETING_VERSION: "0.1.0"
+    CURRENT_PROJECT_VERSION: "1"
+    CODE_SIGN_STYLE: Automatic
+    ENABLE_HARDENED_RUNTIME: YES
+    DEAD_CODE_STRIPPING: YES
+packages:
+  FeedKit:
+    path: Packages/FeedKit
+targets:
+  FeedBar:
+    type: application
+    platform: macOS
+    sources: [App, Shared]
+    dependencies:
+      - package: FeedKit
+      - target: FeedBarWidget
+    entitlements:
+      path: App/FeedBar.entitlements
+      properties:
+        com.apple.security.app-sandbox: true
+        com.apple.security.network.client: true
+        com.apple.security.application-groups:
+          - "$(TeamIdentifierPrefix)$(BUNDLE_ID_PREFIX).feedbar"
+    info:
+      path: App/Info.plist
+      properties:
+        CFBundleShortVersionString: "$(MARKETING_VERSION)"
+        CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
+        LSUIElement: true
+        AppGroupIdentifier: "$(TeamIdentifierPrefix)$(BUNDLE_ID_PREFIX).feedbar"
+        # os.Logger subsystem shared by the app and the widget (the app's bundle id).
+        FeedBarLogSubsystem: "$(BUNDLE_ID_PREFIX).feedbar"
+        # Feeds are user-supplied URLs and many are still served over plain HTTP.
+        NSAppTransportSecurity:
+          NSAllowsArbitraryLoads: true
+        CFBundleURLTypes:
+          - CFBundleURLName: "$(BUNDLE_ID_PREFIX).feedbar"
+            CFBundleURLSchemes: [feedbar]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: "$(BUNDLE_ID_PREFIX).feedbar"
+        PRODUCT_NAME: FeedBar
+  FeedBarWidget:
+    type: app-extension
+    platform: macOS
+    sources: [Widget, Shared]
+    dependencies:
+      - package: FeedKit
+    entitlements:
+      path: Widget/FeedBarWidget.entitlements
+      properties:
+        com.apple.security.app-sandbox: true
+        com.apple.security.network.client: true
+        com.apple.security.application-groups:
+          - "$(TeamIdentifierPrefix)$(BUNDLE_ID_PREFIX).feedbar"
+    info:
+      path: Widget/Info.plist
+      properties:
+        CFBundleDisplayName: FeedBar
+        CFBundleShortVersionString: "$(MARKETING_VERSION)"
+        CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
+        AppGroupIdentifier: "$(TeamIdentifierPrefix)$(BUNDLE_ID_PREFIX).feedbar"
+        FeedBarLogSubsystem: "$(BUNDLE_ID_PREFIX).feedbar"
+        NSAppTransportSecurity:
+          NSAllowsArbitraryLoads: true
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: "$(BUNDLE_ID_PREFIX).feedbar.widget"
+        PRODUCT_NAME: FeedBarWidget
+        SKIP_INSTALL: YES
+schemes:
+  FeedBar:
+    build:
+      targets:
+        FeedBar: all
+        FeedBarWidget: all
+    run:
+      config: Debug
+    profile:
+      config: Release
+    analyze:
+      config: Debug
+    archive:
+      config: Release
+  FeedBarWidget:
+    build:
+      targets:
+        FeedBarWidget: all
+        FeedBar: all
+    run:
+      config: Debug
+      executable: FeedBarWidget
+      askForAppToLaunch: true
+      launchAutomaticallySubstyle: "2"
+      environmentVariables:
+        _XCWidgetKind: FeedBarWidget
+        _XCWidgetDefaultView: timeline
+        _XCWidgetFamily: medium
+    profile:
+      config: Release
+    analyze:
+      config: Debug
+    archive:
+      config: Release
