@@ -137,7 +137,12 @@ final class AppModel {
 
     // MARK: - Loading
 
-    func reload() async {
+    /// - Parameter reloadingWidgetsOnChange: For writes made by another process (the widget's
+    ///   buttons): WidgetKit only reloads the widget that was tapped, so other widgets showing
+    ///   the changed items are reloaded here. The app's own writes are already in `snapshot` by the
+    ///   time this runs, so they never trigger a second reload.
+    func reload(reloadingWidgetsOnChange: Bool = false) async {
+        let previous = snapshot
         let store = self.store
         do {
             snapshot = try await Self.background { try store.load() }
@@ -146,6 +151,9 @@ final class AppModel {
             Log.store.error("Could not load the store: \(error.localizedDescription, privacy: .public)")
         }
         lastRefreshDate = widgetState.lastSuccessfulRefresh
+        if reloadingWidgetsOnChange, snapshot.differsVisibly(from: previous) {
+            reloadWidgets(reason: "changed by another process")
+        }
     }
 
     /// Coalesces bursts of file-presenter notifications into one reload.
@@ -154,7 +162,7 @@ final class AppModel {
         pendingReload = Task {
             try? await Task.sleep(for: .milliseconds(250))
             guard !Task.isCancelled else { return }
-            await reload()
+            await reload(reloadingWidgetsOnChange: true)
         }
     }
 

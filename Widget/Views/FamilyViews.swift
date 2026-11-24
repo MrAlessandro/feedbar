@@ -64,7 +64,9 @@ struct MediumWidgetView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            WidgetHeader(entry: entry, showsIssues: true)
+            WidgetHeader(entry: entry, showsIssues: true) {
+                RefreshButton(entry: entry)
+            }
             if entry.items.isEmpty {
                 NoItemsView(entry: entry)
             } else {
@@ -79,13 +81,17 @@ struct LargeWidgetView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            WidgetHeader(entry: entry)
+            WidgetHeader(entry: entry) {
+                RefreshButton(entry: entry)
+            }
             if entry.items.isEmpty {
                 NoItemsView(entry: entry)
             } else {
                 ItemListView(entry: entry, items: entry.items, slots: FeedEntry.pageSize(for: .systemLarge))
             }
-            WidgetFooter(entry: entry)
+            WidgetFooter(entry: entry) {
+                ListControls(entry: entry)
+            }
         }
     }
 }
@@ -97,7 +103,9 @@ struct ExtraLargeWidgetView: View {
     var body: some View {
         let perColumn = FeedEntry.pageSize(for: .systemExtraLarge) / 2
         VStack(alignment: .leading, spacing: 8) {
-            WidgetHeader(entry: entry)
+            WidgetHeader(entry: entry) {
+                RefreshButton(entry: entry)
+            }
             if entry.items.isEmpty {
                 NoItemsView(entry: entry)
             } else {
@@ -106,7 +114,9 @@ struct ExtraLargeWidgetView: View {
                     ItemListView(entry: entry, items: Array(entry.items.dropFirst(perColumn)), slots: perColumn, summaryLines: 1)
                 }
             }
-            WidgetFooter(entry: entry)
+            WidgetFooter(entry: entry) {
+                ListControls(entry: entry)
+            }
         }
     }
 }

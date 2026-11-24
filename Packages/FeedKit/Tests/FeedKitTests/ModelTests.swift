@@ -123,6 +123,30 @@ import Testing
         #expect(snapshot.unreadCount == 0)
     }
 
+    @Test func visibleDifferencesIgnorePollingMetadata() {
+        let feed = Feed(url: URL(string: "https://a.example.com")!, title: "A")
+        let base = StoreSnapshot(feeds: [feed], items: [makeItem("1", feedID: feed.id), makeItem("2", feedID: feed.id)])
+
+        var polled = base
+        polled.feeds[0].etag = "\"x\""
+        polled.feeds[0].nextFetchAt = Date()
+        polled.feeds[0].lastFetchedAt = Date()
+        polled.items.reverse()
+        #expect(!polled.differsVisibly(from: base))
+
+        var read = base
+        read.setRead(true, itemIDs: [read.items[0].id])
+        #expect(read.differsVisibly(from: base))
+
+        var failing = base
+        failing.feeds[0].lastError = "HTTP 500"
+        #expect(failing.differsVisibly(from: base))
+
+        var renamed = base
+        renamed.feeds[0].customTitle = "Mine"
+        #expect(renamed.differsVisibly(from: base))
+    }
+
     @Test func displayTitleFallsBack() {
         var feed = Feed(url: URL(string: "https://host.example.com/feed")!, title: "")
         #expect(feed.displayTitle == "host.example.com")

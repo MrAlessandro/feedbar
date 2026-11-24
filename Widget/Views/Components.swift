@@ -31,12 +31,6 @@ struct WidgetHeader<Accessory: View>: View {
     }
 }
 
-extension WidgetHeader where Accessory == EmptyView {
-    init(entry: FeedEntry, showsIssues: Bool = false) {
-        self.init(entry: entry, showsIssues: showsIssues) { EmptyView() }
-    }
-}
-
 struct FeedTitle: View {
     let entry: FeedEntry
 
@@ -76,6 +70,7 @@ struct StatusText: View {
         .font(.caption)
         .foregroundStyle(.secondary)
         .lineLimit(1)
+        .invalidatableContent()
     }
 
     private var unreadText: Text {
@@ -186,6 +181,7 @@ struct ItemListView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             }
         }
+        .invalidatableContent()
     }
 }
 
@@ -236,8 +232,64 @@ struct WidgetFooter<Controls: View>: View {
     }
 }
 
-extension WidgetFooter where Controls == EmptyView {
-    init(entry: FeedEntry) {
-        self.init(entry: entry) { EmptyView() }
+// MARK: - Interactive controls
+
+/// Header button that runs `RefreshFeedsIntent` for the widget's configuration.
+struct RefreshButton: View {
+    let entry: FeedEntry
+
+    var body: some View {
+        Button(intent: RefreshFeedsIntent(configKey: entry.configKey)) {
+            Image(systemName: "arrow.clockwise")
+                .font(.caption.weight(.semibold))
+                .frame(width: 20, height: 20)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(.secondary)
+        .help("Refresh")
+        .accessibilityLabel("Refresh")
+    }
+}
+
+/// Footer controls of large and extra-large widgets: mark all read, previous page, next page.
+struct ListControls: View {
+    let entry: FeedEntry
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Button(intent: MarkAllReadIntent(configKey: entry.configKey)) {
+                Label("Mark All Read", systemImage: "checkmark.circle")
+            }
+            .enabled(entry.unreadCount > 0)
+            if entry.pageCount > 1 {
+                HStack(spacing: 8) {
+                    Button(intent: ChangePageIntent(direction: .previous, configKey: entry.configKey, currentPage: entry.page)) {
+                        Image(systemName: "chevron.left")
+                            .frame(width: 20, height: 18)
+                            .contentShape(Rectangle())
+                    }
+                    .enabled(entry.hasPrevious)
+                    .accessibilityLabel("Previous Page")
+                    Button(intent: ChangePageIntent(direction: .next, configKey: entry.configKey, currentPage: entry.page)) {
+                        Image(systemName: "chevron.right")
+                            .frame(width: 20, height: 18)
+                            .contentShape(Rectangle())
+                    }
+                    .enabled(entry.hasNext)
+                    .accessibilityLabel("Next Page")
+                }
+            }
+        }
+        .buttonStyle(.plain)
+        .font(.caption.weight(.medium))
+    }
+}
+
+private extension View {
+    /// Disables the control and dims it, since a disabled button isn't always drawn dimmed in a widget.
+    func enabled(_ isEnabled: Bool) -> some View {
+        disabled(!isEnabled)
+            .opacity(isEnabled ? 1 : 0.35)
     }
 }

@@ -32,6 +32,14 @@ public struct StoreSnapshot: Codable, Sendable, Hashable {
         items.removeAll { $0.feedID == id }
     }
 
+    /// Whether anything shown in the UI differs: items (content or read state) or a feed's name,
+    /// site or error state. Polling metadata such as validators and schedules is ignored.
+    public func differsVisibly(from other: StoreSnapshot) -> Bool {
+        feeds.map(\.visibleState) != other.feeds.map(\.visibleState)
+            || items.count != other.items.count
+            || Set(items) != Set(other.items)
+    }
+
     /// Sets the read flag of the given items; returns how many actually changed.
     @discardableResult
     public mutating func setRead(_ isRead: Bool, itemIDs: some Collection<FeedItem.ID>) -> Int {
