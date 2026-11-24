@@ -27,9 +27,18 @@ public struct FeedStore: Sendable {
     }
 
     /// The store in the App Group container.
+    ///
+    /// Throws when the container can't be used. `containerURL(forSecurityApplicationGroupIdentifier:)`
+    /// returns a path even when the process isn't entitled to it (e.g. unsigned builds), so the
+    /// directory must also exist or be creatable.
     public init(appGroupIdentifier: String) throws {
         guard !appGroupIdentifier.isEmpty,
               let directory = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: appGroupIdentifier) else {
+            throw StoreError.appGroupUnavailable(appGroupIdentifier)
+        }
+        do {
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        } catch {
             throw StoreError.appGroupUnavailable(appGroupIdentifier)
         }
         self.init(directory: directory)
