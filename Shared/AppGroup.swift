@@ -15,10 +15,19 @@ enum AppGroup {
         return value
     }()
 
-    /// The shared container directory, or `nil` when the App Group isn't available
-    /// (e.g. unsigned builds, or a `DEVELOPMENT_TEAM` that doesn't match the entitlement).
-    static var containerURL: URL? {
-        guard !identifier.isEmpty else { return nil }
-        return FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: identifier)
+    /// The shared store; throws when the App Group container isn't available (e.g. unsigned builds,
+    /// or a `DEVELOPMENT_TEAM` that doesn't match the entitlement).
+    static func store() throws -> FeedStore {
+        try FeedStore(appGroupIdentifier: identifier)
     }
+
+    /// Shared settings and widget paging state in the App Group's defaults suite.
+    static var widgetState: WidgetState {
+        WidgetState(suiteName: identifier.isEmpty ? nil : identifier)
+    }
+}
+
+/// The `kind` of FeedBar's widget, used to configure it and to reload its timelines.
+enum WidgetKind {
+    static let feeds = "FeedBarWidget"
 }

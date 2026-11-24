@@ -16,10 +16,6 @@ enum SettingsTab: Hashable {
 @MainActor
 @Observable
 final class AppModel {
-    static let widgetKind = "FeedBarWidget"
-    /// Matches the widget's "stale" threshold.
-    static let staleAge: TimeInterval = 2 * 60 * 60
-
     private enum Keys {
         static let markReadOnOpen = "markReadOnOpen"
         static let showUnreadCount = "showUnreadCount"
@@ -83,11 +79,11 @@ final class AppModel {
     @ObservationIgnored private var pendingTrigger: Task<Void, Never>?
 
     init() {
-        let widgetState = WidgetState(suiteName: AppGroup.identifier.isEmpty ? nil : AppGroup.identifier)
+        let widgetState = AppGroup.widgetState
         let store: FeedStore
         var warning: String?
         do {
-            store = try FeedStore(appGroupIdentifier: AppGroup.identifier)
+            store = try AppGroup.store()
         } catch {
             Log.store.fault("Using a private store: \(error.localizedDescription, privacy: .public)")
             warning = "Widgets can't see FeedBar's data because the App Group isn't available. Check code signing (see README)."
@@ -204,7 +200,7 @@ final class AppModel {
     }
 
     private func staleState(now: Date) -> (global: Bool, feeds: Set<Feed.ID>, freshFeeds: Set<Feed.ID>) {
-        let threshold = now.addingTimeInterval(-Self.staleAge)
+        let threshold = now.addingTimeInterval(-WidgetState.staleAge)
         var stale = Set<Feed.ID>(), fresh = Set<Feed.ID>()
         for feed in snapshot.feeds {
             if (feed.lastFetchedAt ?? .distantPast) < threshold { stale.insert(feed.id) } else { fresh.insert(feed.id) }
@@ -329,7 +325,7 @@ final class AppModel {
 
     func reloadWidgets(reason: String) {
         Log.widget.info("Reloading widget timelines: \(reason, privacy: .public)")
-        WidgetCenter.shared.reloadTimelines(ofKind: Self.widgetKind)
+        WidgetCenter.shared.reloadTimelines(ofKind: WidgetKind.feeds)
     }
 
     private func snapshotDidChange() {

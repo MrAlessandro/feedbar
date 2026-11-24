@@ -9,15 +9,36 @@ struct FeedBarWidgetBundle: WidgetBundle {
 }
 
 struct FeedBarWidget: Widget {
-    static let kind = "FeedBarWidget"
-
     var body: some WidgetConfiguration {
-        StaticConfiguration(kind: Self.kind, provider: Provider()) { entry in
-            PlaceholderView(entry: entry)
-                .containerBackground(for: .widget) { Color.clear }
+        AppIntentConfiguration(kind: WidgetKind.feeds, intent: SelectFeedIntent.self, provider: Provider()) { entry in
+            FeedWidgetView(entry: entry)
         }
         .configurationDisplayName("FeedBar")
-        .description("Latest headlines from your feeds.")
+        .description("The latest headlines from your feeds.")
         .supportedFamilies([.systemSmall, .systemMedium, .systemLarge, .systemExtraLarge])
     }
+}
+
+#Preview("Small", as: .systemSmall) {
+    FeedBarWidget()
+} timeline: {
+    FeedEntry.sample(family: .systemSmall)
+}
+
+#Preview("Medium", as: .systemMedium) {
+    FeedBarWidget()
+} timeline: {
+    FeedEntry.sample(family: .systemMedium)
+}
+
+#Preview("Large", as: .systemLarge) {
+    FeedBarWidget()
+} timeline: {
+    FeedEntry.sample(family: .systemLarge)
+}
+
+#Preview("Extra Large", as: .systemExtraLarge) {
+    FeedBarWidget()
+} timeline: {
+    FeedEntry.sample(family: .systemExtraLarge)
 }

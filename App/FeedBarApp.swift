@@ -8,6 +8,7 @@ struct FeedBarApp: App {
         MenuBarExtra {
             PopoverView()
                 .environment(appDelegate.model)
+                .environment(\.locale, UILocale.current)
         } label: {
             MenuBarLabel(model: appDelegate.model)
         }
@@ -16,6 +17,7 @@ struct FeedBarApp: App {
         Settings {
             SettingsView()
                 .environment(appDelegate.model)
+                .environment(\.locale, UILocale.current)
         }
     }
 }

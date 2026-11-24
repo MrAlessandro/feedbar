@@ -15,6 +15,8 @@ public struct WidgetState: Sendable {
     public static let allowedRefreshIntervals = [15, 30, 60]
     /// A page selection older than this is ignored, so a widget left on page 3 returns to the newest items.
     public static let pageLifetime: TimeInterval = 15 * 60
+    /// Data older than this is shown as stale ("Updated 3 hr ago").
+    public static let staleAge: TimeInterval = 2 * 60 * 60
 
     /// `nil` uses `UserDefaults.standard`.
     public let suiteName: String?
