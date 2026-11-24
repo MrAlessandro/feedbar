@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0">
+  <channel>
+    <title>Unsafe</title>
+    <link>javascript:alert(1)</link>
+    <item><title>File link</title><link>file:///Applications/Calculator.app</link></item>
+    <item><title>Script link</title><link>javascript:alert(1)</link></item>
+  </channel>
+</rss>

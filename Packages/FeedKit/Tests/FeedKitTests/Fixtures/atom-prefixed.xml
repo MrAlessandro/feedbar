@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<x:feed xmlns:x="http://www.w3.org/2005/Atom">
+  <x:title>Prefixed Atom</x:title>
+  <x:link href="https://pa.example.com/"/>
+  <x:entry>
+    <x:title>E1</x:title>
+    <x:id>e1</x:id>
+    <x:link href="https://pa.example.com/e1"/>
+    <x:updated>2024-11-05T09:00:00Z</x:updated>
+  </x:entry>
+</x:feed>

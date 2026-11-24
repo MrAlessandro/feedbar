@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0">
+  <channel>
+    <title><![CDATA[Café &amp; Crème]]></title>
+    <link>https://entities.example.com/</link>
+    <item>
+      <title><![CDATA[It&#8217;s &ldquo;quoted&rdquo; &mdash; caf&eacute;]]></title>
+      <link>https://entities.example.com/1</link>
+      <description><![CDATA[<p>Non&nbsp;breaking&hellip;</p><script>alert('x')</script><!-- hidden --><style>p { color: red }</style>]]></description>
+    </item>
+    <item>
+      <title>AT&amp;amp;T &#x2014; &#151; numeric</title>
+      <link>https://entities.example.com/2</link>
+      <description>&lt;p&gt;Escaped &amp;lt;markup&amp;gt;&lt;/p&gt;</description>
+    </item>
+    <item>
+      <title>Double &amp;lt;p&amp;gt;escaped&amp;lt;/p&amp;gt;</title>
+      <link>https://entities.example.com/3</link>
+      <description>&amp;lt;p&amp;gt;Double-escaped &amp;lt;b&amp;gt;body&amp;lt;/b&amp;gt;&amp;lt;/p&amp;gt;</description>
+    </item>
+  </channel>
+</rss>

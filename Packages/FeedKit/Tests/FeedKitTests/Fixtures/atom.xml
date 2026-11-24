@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<feed xmlns="http://www.w3.org/2005/Atom" xml:base="https://atom.example.net/">
+  <title type="html">Atom &amp;amp; Friends</title>
+  <link rel="self" href="/feed.atom"/>
+  <link href="/"/>
+  <id>urn:uuid:60a76c80-d399-11d9-b93C-0003939e0af6</id>
+  <updated>2024-11-05T12:00:00Z</updated>
+  <author><name>Feed Author</name></author>
+  <entry>
+    <title type="html">&lt;em&gt;Hello&lt;/em&gt; &amp;amp; welcome</title>
+    <link rel="enclosure" type="audio/mpeg" href="audio.mp3"/>
+    <link rel="alternate" type="text/html" href="posts/hello"/>
+    <id>urn:uuid:1225c695-cfb8-4ebb-aaaa-80da344efa6a</id>
+    <published>2024-11-05T09:30:00.123Z</published>
+    <updated>2024-11-05T10:00:00Z</updated>
+    <summary type="text">Plain &amp; simple &lt;not a tag&gt;</summary>
+    <author><name>Entry Author</name></author>
+  </entry>
+  <entry xml:base="https://other.example.net/section/">
+    <title>XHTML content</title>
+    <link href="relative"/>
+    <id>tag:atom.example.net,2024:2</id>
+    <updated>2024-11-04T08:00:00-05:00</updated>
+    <content type="xhtml"><div xmlns="http://www.w3.org/1999/xhtml"><p>First paragraph.</p><p>Second <b>bold</b> paragraph.</p></div></content>
+    <source>
+      <title>Source feed title must not win</title>
+      <id>urn:source</id>
+      <updated>2020-01-01T00:00:00Z</updated>
+    </source>
+  </entry>
+</feed>

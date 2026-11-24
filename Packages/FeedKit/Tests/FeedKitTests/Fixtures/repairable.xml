@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0">
+  <channel>
+    <title>Tom & Jerry&nbsp;News</title>
+    <link>https://repair.example.com/</link>
+    <item>
+      <title>Caf&eacute; &copy; 2024 &unknownentity;</title>
+      <link>https://repair.example.com/?a=1&b=2</link>
+      <description><![CDATA[CDATA keeps &nbsp; and & as they are]]></description>
+    </item>
+  </channel>
+</rss>
