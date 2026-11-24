@@ -45,9 +45,17 @@ and the `.entitlements` files are generated from `project.yml` too, but kept in 
 xcodebuild -project FeedBar.xcodeproj -scheme FeedBar -destination 'platform=macOS,arch=arm64' \
   -configuration Debug build CODE_SIGNING_ALLOWED=NO
 
+# Signed build, as Xcode's Run does (uses DEVELOPMENT_TEAM from Config/Local.xcconfig):
+xcodebuild -project FeedBar.xcodeproj -scheme FeedBar -destination 'platform=macOS,arch=arm64' \
+  -configuration Debug -allowProvisioningUpdates build
+
 # Unit tests for the shared core (offline; fixtures and a URLProtocol stub, no network):
 swift test --package-path Packages/FeedKit
 ```
+
+Signed builds need no provisioning profile. The sandbox, network, user-selected-file and App Group
+entitlements are all allowed for a development signature, and macOS authorizes the App Group because its
+identifier starts with the signing team's ID.
 
 The build is warning-free under Swift 6 strict concurrency. `platform=macOS` alone also works; xcodebuild
 then notes that it picked the first of several matching destinations.
