@@ -6,10 +6,14 @@ import Foundation
 public enum HTMLText {
     /// Strips tags (dropping `<script>`/`<style>` contents and comments), decodes entities and
     /// collapses whitespace.
-    public static func plainText(_ html: String) -> String {
+    ///
+    /// - Parameter stripsEscapedMarkup: Some feeds escape their HTML twice, so `&lt;p&gt;` only becomes
+    ///   a tag after decoding; when the decoded text looks like markup, it is stripped once more.
+    ///   Pass `false` for titles, where an escaped tag is far more likely meant literally
+    ///   ("Use &lt;div&gt; sparingly").
+    public static func plainText(_ html: String, stripsEscapedMarkup: Bool = true) -> String {
         var text = collapseWhitespace(decodeEntities(stripTags(html)))
-        // Double-escaped markup ("&lt;p&gt;…") only becomes tags after decoding; strip once more.
-        if looksLikeMarkup(text) {
+        if stripsEscapedMarkup, looksLikeMarkup(text) {
             text = collapseWhitespace(decodeEntities(stripTags(text)))
         }
         return text

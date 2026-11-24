@@ -167,6 +167,28 @@ import Testing
         }
     }
 
+    @Test func malformedCacheControlIsIgnored() async throws {
+        let body = self.body
+        let host = StubURLProtocol.register { _ in .ok(body, headers: ["Cache-Control": "max-age=60,="]) }
+        let response = try await StubURLProtocol.makeFetcher().fetch(FetchRequest(url: URL(string: "https://\(host)/feed")!))
+        #expect(response.maxAge == 60)
+    }
+
+    @Test func offlineIsRecognized() async throws {
+        let offline = StubURLProtocol.register { _ in StubResponse(error: .notConnectedToInternet) }
+        await #expect {
+            _ = try await StubURLProtocol.makeFetcher().fetch(FetchRequest(url: URL(string: "https://\(offline)/feed")!))
+        } throws: { error in
+            (error as? FetchError)?.isOffline == true
+        }
+        let refused = StubURLProtocol.register { _ in StubResponse(error: .cannotConnectToHost) }
+        await #expect {
+            _ = try await StubURLProtocol.makeFetcher().fetch(FetchRequest(url: URL(string: "https://\(refused)/feed")!))
+        } throws: { error in
+            (error as? FetchError)?.isOffline == false
+        }
+    }
+
     @Test func cancellationIsNotAFailure() async throws {
         let host = StubURLProtocol.register { _ in StubResponse(hang: true) }
         let fetcher = StubURLProtocol.makeFetcher()

@@ -10,6 +10,8 @@ public struct RefreshResult: Sendable, Equatable {
     /// 200 or 304 responses that were parsed and saved.
     public var succeeded = 0
     public var failed = 0
+    /// Fetches that found this Mac offline; the feeds stay due.
+    public var offline = 0
     /// The deadline cut the refresh short.
     public var timedOut = false
 
@@ -19,6 +21,9 @@ public struct RefreshResult: Sendable, Equatable {
 /// fetch → parse → merge → save. Used by the app's scheduler and by the widget.
 public struct FeedRefresher: Sendable {
     public static let maxConcurrentFetches = 4
+    /// How long a refresh owns the feeds it fetches. Longer than any fetch can take (the resource
+    /// timeout is 30 s), short enough that a refresh whose process died doesn't hold feeds for long.
+    public static let claimDuration: TimeInterval = 2 * 60
 
     public let store: FeedStore
     public let fetcher: FeedFetcher
@@ -42,38 +47,47 @@ public struct FeedRefresher: Sendable {
 
     /// Fetches due feeds (or all of `feeds` when `force` is true), at most four at a time.
     ///
+    /// The feeds are claimed first, inside one coordinated store write, by moving their
+    /// `nextFetchAt` a little into the future. Overlapping refreshes (the app and several widgets
+    /// reloading at once) therefore never poll the same feed twice.
+    ///
     /// - Parameters:
     ///   - feeds: Restricts the refresh to these feeds; `nil` means all feeds.
     ///   - force: Ignores `nextFetchAt` (explicit user refresh).
     ///   - deadline: When reached, in-flight fetches are cancelled and whatever finished is saved.
     public func refresh(feeds feedIDs: [Feed.ID]? = nil, force: Bool = false, deadline: Duration? = nil) async -> RefreshResult {
         let startedAt = now()
-        let snapshot: StoreSnapshot
+        let lease = startedAt.addingTimeInterval(Self.claimDuration)
+        let wanted = feedIDs.map(Set.init)
+        var claimed: [Feed] = []
         do {
-            snapshot = try store.load()
+            try store.mutate { snapshot in
+                for index in snapshot.feeds.indices {
+                    let feed = snapshot.feeds[index]
+                    guard wanted?.contains(feed.id) ?? true,
+                          force || (feed.nextFetchAt ?? .distantPast) <= startedAt else { continue }
+                    claimed.append(feed)
+                    snapshot.feeds[index].nextFetchAt = lease
+                }
+            }
         } catch {
-            Log.store.error("Refresh could not load the store: \(error.localizedDescription, privacy: .public)")
+            Log.store.error("Refresh could not claim feeds: \(error.localizedDescription, privacy: .public)")
             return RefreshResult()
         }
+        guard !claimed.isEmpty else { return RefreshResult() }
 
-        let wanted = feedIDs.map(Set.init)
-        let due = snapshot.feeds.filter { feed in
-            (wanted?.contains(feed.id) ?? true) && (force || (feed.nextFetchAt ?? .distantPast) <= startedAt)
-        }
-        guard !due.isEmpty else { return RefreshResult() }
-
-        let batch = await fetchAll(due, deadline: deadline)
+        let batch = await fetchAll(claimed, deadline: deadline)
         let finishedAt = now()
         let interval = state.refreshInterval
 
         var result = RefreshResult()
-        result.attempted = batch.started
+        result.attempted = batch.outcomes.count
         result.timedOut = batch.timedOut
         do {
             var merged = result
             try store.mutate { snapshot in
-                for (feedID, outcome) in batch.outcomes {
-                    apply(outcome, feedID: feedID, to: &snapshot, now: finishedAt, interval: interval, result: &merged)
+                for feed in claimed {
+                    apply(batch.outcomes[feed.id], claimed: feed, lease: lease, to: &snapshot, now: finishedAt, interval: interval, result: &merged)
                 }
                 snapshot.items.sort(by: FeedItem.displayOrder)
             }
@@ -86,7 +100,7 @@ public struct FeedRefresher: Sendable {
         if feedIDs == nil, result.succeeded > 0 {
             state.setLastSuccessfulRefresh(finishedAt)
         }
-        Log.fetch.info("Refresh: \(result.attempted) fetched, \(result.succeeded) ok, \(result.failed) failed, \(result.newItems) new, changed: \(result.changed), timed out: \(result.timedOut)")
+        Log.fetch.info("Refresh: \(result.attempted) fetched, \(result.succeeded) ok, \(result.failed) failed, \(result.offline) offline, \(result.newItems) new, changed: \(result.changed), timed out: \(result.timedOut)")
         return result
     }
 
@@ -116,8 +130,8 @@ public struct FeedRefresher: Sendable {
             url: feedURL,
             title: parsed.title ?? feedURL.host() ?? feedURL.absoluteString,
             siteURL: parsed.siteURL,
-            etag: response.etag,
-            lastModified: response.lastModified,
+            etag: parsed.isPartial ? nil : response.etag,
+            lastModified: parsed.isPartial ? nil : response.lastModified,
             lastFetchedAt: fetchedAt,
             nextFetchAt: FeedSchedule.nextFetchAfterSuccess(
                 now: fetchedAt,
@@ -145,7 +159,9 @@ public struct FeedRefresher: Sendable {
         /// `parsed` is nil for 304 Not Modified.
         case fetched(FetchResponse, parsed: ParsedFeed?)
         case failed(String, retryAfter: Date?)
-        /// Cut off by the deadline or task cancellation: leaves the feed untouched.
+        /// No connection at all: says nothing about the feed.
+        case offline
+        /// Cut off by the deadline or task cancellation after the request was sent.
         case cancelled
     }
 
@@ -156,8 +172,8 @@ public struct FeedRefresher: Sendable {
     }
 
     private struct Batch {
-        var outcomes: [(Feed.ID, Outcome)] = []
-        var started = 0
+        /// One entry per fetch that was started.
+        var outcomes: [Feed.ID: Outcome] = [:]
         var timedOut = false
     }
 
@@ -181,17 +197,15 @@ public struct FeedRefresher: Sendable {
                 group.addTask { .finished(feed.id, await fetchOne(feed)) }
                 running += 1
             }
-            batch.started = running
 
             while running > 0, let event = await group.next() {
                 switch event {
                 case .finished(let id, let outcome):
                     running -= 1
-                    batch.outcomes.append((id, outcome))
+                    batch.outcomes[id] = outcome
                     if !batch.timedOut, !Task.isCancelled, let feed = pending.popFirst() {
                         group.addTask { .finished(feed.id, await fetchOne(feed)) }
                         running += 1
-                        batch.started += 1
                     }
                 case .deadline:
                     batch.timedOut = true
@@ -219,6 +233,8 @@ public struct FeedRefresher: Sendable {
             }
         } catch is CancellationError {
             return .cancelled
+        } catch let error as FetchError where error.isOffline {
+            return .offline
         } catch let error as FetchError {
             return .failed(error.localizedDescription, retryAfter: error.retryAfter)
         } catch {
@@ -228,22 +244,32 @@ public struct FeedRefresher: Sendable {
 
     // MARK: - Merging
 
+    /// - Parameters:
+    ///   - outcome: `nil` when the feed was claimed but its fetch never started (deadline).
+    ///   - claimed: The feed as it was before it was claimed.
     private func apply(
-        _ outcome: Outcome,
-        feedID: Feed.ID,
+        _ outcome: Outcome?,
+        claimed: Feed,
+        lease: Date,
         to snapshot: inout StoreSnapshot,
         now: Date,
         interval: TimeInterval,
         result: inout RefreshResult
     ) {
         // The feed may have been removed while it was being fetched.
-        guard let index = snapshot.feeds.firstIndex(where: { $0.id == feedID }) else { return }
+        guard let index = snapshot.feeds.firstIndex(where: { $0.id == claimed.id }) else { return }
         var feed = snapshot.feeds[index]
         let visibleBefore = feed.visibleState
 
         switch outcome {
+        case nil, .offline:
+            // Nothing reached the server: give the claim back so the feed is due again.
+            if outcome != nil { result.offline += 1 }
+            if feed.nextFetchAt == lease { feed.nextFetchAt = claimed.nextFetchAt }
+
         case .cancelled:
-            return
+            // The request may have reached the server, so this counts as a poll, but not as a failure.
+            feed.nextFetchAt = now.addingTimeInterval(interval)
 
         case .failed(let message, let retryAfter):
             result.failed += 1
@@ -267,13 +293,20 @@ public struct FeedRefresher: Sendable {
                 feed.url = movedTo
             }
             if let parsed {
-                // A full response replaces the validators; a 304 may omit them.
-                feed.etag = response.etag
-                feed.lastModified = response.lastModified
+                // A full response replaces the validators. A truncated one drops them, so the next
+                // fetch downloads the whole document instead of getting a 304 for the broken copy.
+                feed.etag = parsed.isPartial ? nil : response.etag
+                feed.lastModified = parsed.isPartial ? nil : response.lastModified
                 feed.ttlMinutes = parsed.ttlMinutes
                 if let title = parsed.title { feed.title = title }
                 if let siteURL = parsed.siteURL { feed.siteURL = siteURL }
-                let merge = FeedMerger.merge(parsed.items, feedID: feedID, into: &snapshot, now: now)
+                let merge = FeedMerger.merge(
+                    parsed.items,
+                    feedID: feed.id,
+                    into: &snapshot,
+                    now: now,
+                    documentIsComplete: !parsed.isPartial && !parsed.items.isEmpty
+                )
                 result.newItems += merge.inserted
                 result.changed = result.changed || merge.changed
             } else {

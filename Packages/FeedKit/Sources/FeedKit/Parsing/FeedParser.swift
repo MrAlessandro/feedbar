@@ -55,7 +55,7 @@ struct ItemDraft {
         let summaryText = summary.map { $0.convert(summaryType) }.flatMap(nonEmpty)
             ?? content.map { $0.convert(contentType) }.flatMap(nonEmpty)
 
-        var title = title.map { $0.convert(titleType) }.flatMap(nonEmpty)
+        var title = title.map { $0.convert(titleType, isTitle: true) }.flatMap(nonEmpty)
         var summary = summaryText.map { HTMLText.truncate($0, maxLength: FeedItem.summaryLimit) }
         if title == nil, let summaryText {
             // Untitled posts (micro-blogs, toots): lead with the text itself.
@@ -107,9 +107,9 @@ enum TextType {
 }
 
 extension String {
-    func convert(_ type: TextType) -> String {
+    func convert(_ type: TextType, isTitle: Bool = false) -> String {
         switch type {
-        case .html: HTMLText.plainText(self)
+        case .html: HTMLText.plainText(self, stripsEscapedMarkup: !isTitle)
         case .text, .xhtml: HTMLText.collapseWhitespace(self)
         }
     }
@@ -179,6 +179,9 @@ enum JSONFeedParser {
         )
     }
 
+    // Every field is decoded leniently: a field of the wrong type is treated as missing instead of
+    // rejecting the whole feed (or, for items, the whole item).
+
     struct Document: Decodable {
         var version: String?
         var title: String?
@@ -192,6 +195,17 @@ enum JSONFeedParser {
             case version, title, items, author, authors
             case homePageURL = "home_page_url"
             case feedURL = "feed_url"
+        }
+
+        init(from decoder: any Decoder) throws {
+            let container = try decoder.container(keyedBy: CodingKeys.self)
+            version = container.lenient(String.self, forKey: .version)
+            title = container.lenient(String.self, forKey: .title)
+            homePageURL = container.lenient(String.self, forKey: .homePageURL)
+            feedURL = container.lenient(String.self, forKey: .feedURL)
+            items = container.lenient(LossyArray<Item>.self, forKey: .items)
+            author = container.lenient(Author.self, forKey: .author)
+            authors = container.lenient(LossyArray<Author>.self, forKey: .authors)
         }
     }
 
@@ -216,10 +230,38 @@ enum JSONFeedParser {
             case datePublished = "date_published"
             case dateModified = "date_modified"
         }
+
+        init(from decoder: any Decoder) throws {
+            let container = try decoder.container(keyedBy: CodingKeys.self)
+            id = container.lenient(FlexibleString.self, forKey: .id)
+            url = container.lenient(String.self, forKey: .url)
+            externalURL = container.lenient(String.self, forKey: .externalURL)
+            title = container.lenient(String.self, forKey: .title)
+            contentHTML = container.lenient(String.self, forKey: .contentHTML)
+            contentText = container.lenient(String.self, forKey: .contentText)
+            summary = container.lenient(String.self, forKey: .summary)
+            datePublished = container.lenient(String.self, forKey: .datePublished)
+            dateModified = container.lenient(String.self, forKey: .dateModified)
+            author = container.lenient(Author.self, forKey: .author)
+            authors = container.lenient(LossyArray<Author>.self, forKey: .authors)
+        }
     }
 
+    /// `{"name": …}`, or a bare string, which some generators emit.
     struct Author: Decodable {
         var name: String?
+
+        enum CodingKeys: String, CodingKey {
+            case name
+        }
+
+        init(from decoder: any Decoder) throws {
+            if let name = try? decoder.singleValueContainer().decode(String.self) {
+                self.name = name
+                return
+            }
+            name = try decoder.container(keyedBy: CodingKeys.self).lenient(String.self, forKey: .name)
+        }
     }
 
     /// Item ids must be strings, but numbers show up in the wild.
@@ -258,5 +300,12 @@ enum JSONFeedParser {
         private struct Skip: Decodable {
             init(from decoder: any Decoder) throws {}
         }
+    }
+}
+
+private extension KeyedDecodingContainer {
+    /// The value for `key`, or `nil` when it's missing, null or of another type.
+    func lenient<T: Decodable>(_ type: T.Type, forKey key: Key) -> T? {
+        (try? decodeIfPresent(type, forKey: key)) ?? nil
     }
 }

@@ -3,34 +3,31 @@ import Foundation
 /// SAX parsing of RSS 2.0, RSS 1.0 (RDF) and Atom documents with `XMLParser`.
 enum XMLFeedParser {
     static func parse(_ data: Data, baseURL: URL) throws -> ParsedFeed {
-        let first = run(data, baseURL: baseURL)
-        if first.error == nil, let feed = first.feed { return feed }
+        // Hand-written feeds often contain HTML entities (`&nbsp;`) or bare `&`. Those are fatal in
+        // XML, except after a DOCTYPE, where libxml2 silently drops unknown entities instead.
+        // Rewriting them up front handles both cases.
+        let attempt = run(XMLRepair.repairingEntities(in: data) ?? data, baseURL: baseURL)
+        if attempt.error == nil, let feed = attempt.feed { return feed }
 
-        // Hand-written feeds often contain HTML entities (`&nbsp;`) or bare `&`, which are fatal in XML.
-        var best = first
-        if first.error != nil, first.rootName == nil || first.feed != nil,
-           let repaired = XMLRepair.repairingEntities(in: data) {
-            let second = run(repaired, baseURL: baseURL)
-            if second.error == nil, let feed = second.feed {
-                Log.parse.info("Parsed \(baseURL.absoluteString, privacy: .public) after repairing entities")
-                return feed
-            }
-            if (second.feed?.items.count ?? -1) > (first.feed?.items.count ?? -1) { best = second }
+        if attempt.declaresEntities {
+            // Entity expansion can cost minutes of CPU, and real feeds never declare entities.
+            throw FeedParserError.malformed("documents that declare XML entities aren't supported")
         }
-
-        guard best.rootName != nil else {
-            throw FeedParserError.malformed(best.errorDescription)
+        guard attempt.rootName != nil else {
+            throw FeedParserError.malformed(attempt.errorDescription)
         }
-        guard let feed = best.feed else { throw FeedParserError.notAFeed }
-        guard !feed.items.isEmpty else { throw FeedParserError.malformed(best.errorDescription) }
+        guard var feed = attempt.feed else { throw FeedParserError.notAFeed }
+        guard !feed.items.isEmpty else { throw FeedParserError.malformed(attempt.errorDescription) }
         // Keep the complete items read before the error rather than failing the whole feed.
-        Log.parse.error("Partial parse of \(baseURL.absoluteString, privacy: .public) (\(feed.items.count) items): \(best.errorDescription, privacy: .public)")
+        Log.parse.error("Partial parse of \(baseURL.absoluteString, privacy: .public) (\(feed.items.count) items): \(attempt.errorDescription, privacy: .public)")
+        feed.isPartial = true
         return feed
     }
 
     private struct Attempt {
         var feed: ParsedFeed?
         var rootName: String?
+        var declaresEntities: Bool
         var error: (any Error)?
         var line: Int
 
@@ -51,6 +48,7 @@ enum XMLFeedParser {
         return Attempt(
             feed: builder.parsedFeed(),
             rootName: builder.rootName,
+            declaresEntities: builder.declaresEntities,
             error: succeeded ? nil : (parser.parserError ?? FeedParserError.malformed("unknown error")),
             line: parser.lineNumber
         )
@@ -87,6 +85,7 @@ private final class XMLFeedBuilder: NSObject, XMLParserDelegate {
     private let baseURL: URL
     private(set) var format: ParsedFeed.Format?
     private(set) var rootName: String?
+    private(set) var declaresEntities = false
     private var atomWithoutNamespace = false
     private var rssDefaultNamespace: String?
     private var namespaceCache: [String: Namespace] = [:]
@@ -116,7 +115,7 @@ private final class XMLFeedBuilder: NSObject, XMLParserDelegate {
         let author = feedAuthor.flatMap(nonEmpty)
         return ParsedFeed(
             format: format,
-            title: feedTitle.map { $0.convert(feedTitleType) }.flatMap(nonEmpty),
+            title: feedTitle.map { $0.convert(feedTitleType, isTitle: true) }.flatMap(nonEmpty),
             siteURL: siteURL,
             selfURL: selfLink.flatMap { resolveWebURL($0, base: selfLinkBase ?? baseURL) },
             ttlMinutes: ttl,
@@ -177,6 +176,16 @@ private final class XMLFeedBuilder: NSObject, XMLParserDelegate {
     func parser(_ parser: XMLParser, foundCDATA CDATABlock: Data) {
         guard capture != nil else { return }
         capture?.text.append(String(decoding: CDATABlock, as: UTF8.self))
+    }
+
+    func parser(_ parser: XMLParser, foundInternalEntityDeclarationWithName name: String, value: String?) {
+        declaresEntities = true
+        parser.abortParsing()
+    }
+
+    func parser(_ parser: XMLParser, foundExternalEntityDeclarationWithName name: String, publicID: String?, systemID: String?) {
+        declaresEntities = true
+        parser.abortParsing()
     }
 
     // MARK: Structure

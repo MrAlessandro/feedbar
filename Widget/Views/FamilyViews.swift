@@ -63,12 +63,13 @@ struct MediumWidgetView: View {
     let entry: FeedEntry
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: 4) {
             WidgetHeader(entry: entry, showsIssues: true) {
                 RefreshButton(entry: entry)
             }
             if entry.items.isEmpty {
                 NoItemsView(entry: entry)
+                    .widgetURL(DeepLink.app.url)
             } else {
                 ItemListView(entry: entry, items: entry.items, slots: FeedEntry.pageSize(for: .systemMedium))
             }
@@ -80,12 +81,13 @@ struct LargeWidgetView: View {
     let entry: FeedEntry
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: 4) {
             WidgetHeader(entry: entry) {
                 RefreshButton(entry: entry)
             }
             if entry.items.isEmpty {
                 NoItemsView(entry: entry)
+                    .widgetURL(DeepLink.app.url)
             } else {
                 ItemListView(entry: entry, items: entry.items, slots: FeedEntry.pageSize(for: .systemLarge))
             }
@@ -108,6 +110,7 @@ struct ExtraLargeWidgetView: View {
             }
             if entry.items.isEmpty {
                 NoItemsView(entry: entry)
+                    .widgetURL(DeepLink.app.url)
             } else {
                 HStack(alignment: .top, spacing: 16) {
                     ItemListView(entry: entry, items: Array(entry.items.prefix(perColumn)), slots: perColumn, summaryLines: 1)

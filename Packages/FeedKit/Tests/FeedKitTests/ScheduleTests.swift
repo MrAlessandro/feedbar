@@ -44,6 +44,10 @@ import Testing
         #expect(FeedFetcher.maxAge("max-age=0") == nil)
         #expect(FeedFetcher.maxAge("s-maxage=600") == nil)
         #expect(FeedFetcher.maxAge(nil) == nil)
+        #expect(FeedFetcher.maxAge("=") == nil)
+        #expect(FeedFetcher.maxAge("max-age=60,=") == 60)
+        #expect(FeedFetcher.maxAge(", ,max-age=5") == 5)
+        #expect(FeedFetcher.maxAge("max-age") == nil)
     }
 
     @Test func parsesRetryAfter() {

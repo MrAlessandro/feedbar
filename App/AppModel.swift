@@ -47,8 +47,11 @@ final class AppModel {
     /// Set when the App Group container is unavailable and a private fallback store is used.
     let storageWarning: String?
     var settingsTab = SettingsTab.feeds
-    /// Incremented to ask the menu bar label (a view that is always alive) to open Settings.
-    private(set) var settingsRequests = 0
+    /// Set to ask the menu bar label, the one view that is always alive, to open Settings. The
+    /// label clears it once handled.
+    var isSettingsRequested = false
+    /// Kept up to date by the app delegate's path monitor; automatic refreshes wait for a network.
+    @ObservationIgnored var isNetworkAvailable = true
 
     // MARK: - Settings
 
@@ -77,6 +80,7 @@ final class AppModel {
     @ObservationIgnored private var presenter: StorePresenter?
     @ObservationIgnored private var pendingReload: Task<Void, Never>?
     @ObservationIgnored private var pendingTrigger: Task<Void, Never>?
+    @ObservationIgnored private var hasShownSnapshot = false
 
     init() {
         let widgetState = AppGroup.widgetState
@@ -132,28 +136,43 @@ final class AppModel {
     /// Feeds tab, through the menu bar label (the one view that is always alive).
     func showUI() {
         settingsTab = .feeds
-        settingsRequests += 1
+        isSettingsRequested = true
     }
 
     // MARK: - Loading
 
-    /// - Parameter reloadingWidgetsOnChange: For writes made by another process (the widget's
-    ///   buttons): WidgetKit only reloads the widget that was tapped, so other widgets showing
-    ///   the changed items are reloaded here. The app's own writes are already in `snapshot` by the
-    ///   time this runs, so they never trigger a second reload.
-    func reload(reloadingWidgetsOnChange: Bool = false) async {
-        let previous = snapshot
+    /// Loads the store and shows it.
+    /// - Returns: Whether widget timelines were reloaded.
+    @discardableResult
+    func reload(reason: String = "changed by another process") async -> Bool {
         let store = self.store
         do {
-            snapshot = try await Self.background { try store.load() }
-            Log.store.debug("Loaded \(self.snapshot.feeds.count) feeds, \(self.snapshot.items.count) items, \(self.unreadCount) unread")
+            return show(try await Self.background { try store.load() }, reason: reason)
         } catch {
             Log.store.error("Could not load the store: \(error.localizedDescription, privacy: .public)")
+            return false
         }
-        lastRefreshDate = widgetState.lastSuccessfulRefresh
-        if reloadingWidgetsOnChange, snapshot.differsVisibly(from: previous) {
-            reloadWidgets(reason: "changed by another process")
-        }
+    }
+
+    /// Makes `newSnapshot` the one on screen, unless it's older than what is shown already (loads
+    /// and saves can finish out of order).
+    ///
+    /// Every change goes through here, so this is where widget timelines are reloaded, once per
+    /// visible change: for the app's own changes (for a refresh this matches
+    /// `RefreshResult.changed`), and for changes made by widget buttons, after which WidgetKit
+    /// reloads only the widget that was tapped.
+    /// - Returns: Whether widget timelines were reloaded.
+    @discardableResult
+    private func show(_ newSnapshot: StoreSnapshot, reason: String) -> Bool {
+        guard newSnapshot.updatedAt >= snapshot.updatedAt else { return false }
+        let previous = snapshot
+        snapshot = newSnapshot
+        lastRefreshDate = ([widgetState.lastSuccessfulRefresh] + newSnapshot.feeds.map(\.lastFetchedAt)).compactMap { $0 }.max()
+        Log.store.debug("Showing \(newSnapshot.feeds.count) feeds, \(newSnapshot.items.count) items, \(self.unreadCount) unread")
+        defer { hasShownSnapshot = true }
+        guard hasShownSnapshot, newSnapshot.differsVisibly(from: previous) else { return false }
+        reloadWidgets(reason: reason)
+        return true
     }
 
     /// Coalesces bursts of file-presenter notifications into one reload.
@@ -162,7 +181,7 @@ final class AppModel {
         pendingReload = Task {
             try? await Task.sleep(for: .milliseconds(250))
             guard !Task.isCancelled else { return }
-            await reload(reloadingWidgetsOnChange: true)
+            await reload()
         }
     }
 
@@ -172,7 +191,8 @@ final class AppModel {
     /// when the network comes back.
     func refreshDueFeeds() async {
         let now = Date()
-        guard snapshot.feeds.contains(where: { ($0.nextFetchAt ?? .distantPast) <= now }) else { return }
+        guard isNetworkAvailable,
+              snapshot.feeds.contains(where: { ($0.nextFetchAt ?? .distantPast) <= now }) else { return }
         await refresh(force: false)
     }
 
@@ -194,15 +214,14 @@ final class AppModel {
         defer { isRefreshing = false }
 
         let staleBefore = staleState(now: Date())
-        let result = await refresher.refresh(force: force)
-        await reload()
+        _ = await refresher.refresh(force: force)
+        let reloaded = await reload(reason: "refresh changed visible content")
 
+        // Widgets flag data older than two hours; clear that as soon as it's fresh again.
         let staleAfter = staleState(now: Date())
         let recovered = !staleBefore.feeds.isDisjoint(with: staleAfter.freshFeeds)
             || (staleBefore.global && !staleAfter.global)
-        if result.changed {
-            reloadWidgets(reason: "refresh changed visible content")
-        } else if recovered {
+        if recovered, !reloaded {
             reloadWidgets(reason: "data is no longer stale")
         }
     }
@@ -229,7 +248,7 @@ final class AppModel {
         }
     }
 
-    /// `feedbar://open?item=…` from a widget.
+    /// `feedbar://open?item=…` from a widget. Marks the item read when "mark read on open" is on.
     func openItem(id: FeedItem.ID) async {
         await reload() // the widget may know about items this process hasn't loaded yet
         guard let item = snapshot.items.first(where: { $0.id == id }) else {
@@ -243,13 +262,7 @@ final class AppModel {
         guard !itemIDs.isEmpty else { return }
         let store = self.store
         do {
-            let (saved, changed) = try await Self.background {
-                var changed = 0
-                let saved = try store.mutate { changed = $0.setRead(isRead, itemIDs: itemIDs) }
-                return (saved, changed)
-            }
-            snapshot = saved
-            if changed > 0 { reloadWidgets(reason: "read state changed") }
+            show(try await Self.background { try store.mutate { $0.setRead(isRead, itemIDs: itemIDs) } }, reason: "read state changed")
         } catch {
             Log.store.error("Could not save read state: \(error.localizedDescription, privacy: .public)")
         }
@@ -264,8 +277,7 @@ final class AppModel {
     func addFeed(_ input: String) async throws {
         guard let url = FeedAddress.url(from: input) else { throw AddFeedInputError.invalidAddress }
         _ = try await refresher.addFeed(url: url)
-        await reload()
-        reloadWidgets(reason: "feed added")
+        await reload(reason: "feed added")
     }
 
     func renameFeed(_ id: Feed.ID, to name: String) async {
@@ -281,20 +293,15 @@ final class AppModel {
         await mutate(reason: "feed removed") { $0.removeFeed(id: id) }
     }
 
-    /// Applies a new refresh interval to feeds that were fetched successfully, so it takes effect
-    /// now rather than after each feed's next fetch.
+    /// Applies a longer refresh interval right away. A shorter one takes effect after each feed's
+    /// next fetch: moving fetches earlier could poll sooner than a server's `max-age` allows.
     private func rescheduleFeeds() async {
         let interval = TimeInterval(refreshIntervalMinutes * 60)
         await mutate(reason: "refresh interval changed") { snapshot in
             for index in snapshot.feeds.indices {
                 let feed = snapshot.feeds[index]
-                guard feed.consecutiveFailures == 0, let lastFetchedAt = feed.lastFetchedAt else { continue }
-                snapshot.feeds[index].nextFetchAt = FeedSchedule.nextFetchAfterSuccess(
-                    now: lastFetchedAt,
-                    interval: interval,
-                    ttlMinutes: feed.ttlMinutes,
-                    maxAge: nil
-                )
+                guard let lastFetchedAt = feed.lastFetchedAt, let nextFetchAt = feed.nextFetchAt else { continue }
+                snapshot.feeds[index].nextFetchAt = max(nextFetchAt, lastFetchedAt.addingTimeInterval(interval))
             }
         }
     }
@@ -302,8 +309,7 @@ final class AppModel {
     private func mutate(reason: String, _ body: @escaping @Sendable (inout StoreSnapshot) -> Void) async {
         let store = self.store
         do {
-            snapshot = try await Self.background { try store.mutate(body) }
-            reloadWidgets(reason: reason)
+            show(try await Self.background { try store.mutate(body) }, reason: reason)
         } catch {
             Log.store.error("Could not save (\(reason, privacy: .public)): \(error.localizedDescription, privacy: .public)")
         }

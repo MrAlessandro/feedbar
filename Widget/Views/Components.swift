@@ -113,30 +113,63 @@ struct ItemRowView: View {
 
     var body: some View {
         Link(destination: item.url) {
-            HStack(alignment: .top, spacing: 6) {
-                UnreadDot(isRead: item.isRead)
-                    .padding(.top, 4)
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(item.title)
-                        .font(.subheadline.weight(item.isRead ? .regular : .semibold))
-                        .foregroundStyle(item.isRead ? .secondary : .primary)
-                        .lineLimit(2)
-                    if summaryLines > 0, let summary = item.summary {
-                        Text(summary)
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                            .lineLimit(summaryLines)
-                    }
-                    ItemMetadata(item: item, entry: entry)
-                        .font(.caption2)
-                        // Tertiary text is too faint once the system desaturates the widget.
-                        .foregroundStyle(renderingMode == .fullColor ? AnyShapeStyle(.tertiary) : AnyShapeStyle(.secondary))
-                }
-                Spacer(minLength: 0)
+            // The most detailed layout that fits the row's slot. Family sizes and margins differ
+            // between Macs, displays and macOS versions, so rows adapt instead of overflowing.
+            ViewThatFits(in: .vertical) {
+                stacked(titleLines: 2, summaryLines: summaryLines)
+                stacked(titleLines: 1, summaryLines: summaryLines)
+                stacked(titleLines: 1, summaryLines: 0)
+                inline
             }
         }
         .accessibilityElement(children: .combine)
         .accessibilityLabel(item.isRead ? item.title : "Unread: \(item.title)")
+    }
+
+    private func stacked(titleLines: Int, summaryLines: Int) -> some View {
+        HStack(alignment: .top, spacing: 6) {
+            UnreadDot(isRead: item.isRead)
+                .padding(.top, 4)
+            VStack(alignment: .leading, spacing: 1) {
+                title
+                    .lineLimit(titleLines)
+                if summaryLines > 0, let summary = item.summary {
+                    Text(summary)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(summaryLines)
+                }
+                ItemMetadata(item: item, entry: entry)
+                    .font(.caption2)
+                    .foregroundStyle(metadataStyle)
+            }
+            Spacer(minLength: 0)
+        }
+    }
+
+    /// Title and age on one line, for the tightest slots.
+    private var inline: some View {
+        HStack(spacing: 6) {
+            UnreadDot(isRead: item.isRead)
+            title
+                .lineLimit(1)
+            Spacer(minLength: 4)
+            WidgetTime.relative(item.date, reference: entry.date)
+                .font(.caption2)
+                .foregroundStyle(metadataStyle)
+                .fixedSize()
+        }
+    }
+
+    private var title: some View {
+        Text(item.title)
+            .font(.subheadline.weight(item.isRead ? .regular : .semibold))
+            .foregroundStyle(item.isRead ? .secondary : .primary)
+    }
+
+    /// Tertiary text is too faint once the system desaturates the widget.
+    private var metadataStyle: AnyShapeStyle {
+        renderingMode == .fullColor ? AnyShapeStyle(.tertiary) : AnyShapeStyle(.secondary)
     }
 }
 
@@ -160,8 +193,8 @@ struct ItemMetadata: View {
     }
 }
 
-/// A fixed number of equally tall row slots, so rows line up the same way on every page and long
-/// titles shrink to one line instead of pushing rows out of the widget.
+/// A fixed number of equally tall row slots, so rows line up the same way on every page and each
+/// row adapts its layout to the slot instead of pushing rows out of the widget.
 struct ItemListView: View {
     let entry: FeedEntry
     let items: [WidgetItem]
@@ -169,7 +202,7 @@ struct ItemListView: View {
     var summaryLines = 0
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
+        VStack(alignment: .leading, spacing: 2) {
             ForEach(0..<slots, id: \.self) { index in
                 Group {
                     if index < items.count {
@@ -242,7 +275,7 @@ struct RefreshButton: View {
         Button(intent: RefreshFeedsIntent(configKey: entry.configKey)) {
             Image(systemName: "arrow.clockwise")
                 .font(.caption.weight(.semibold))
-                .frame(width: 20, height: 20)
+                .frame(width: 18, height: 16)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -283,6 +316,8 @@ struct ListControls: View {
         }
         .buttonStyle(.plain)
         .font(.caption.weight(.medium))
+        .lineLimit(1)
+        .fixedSize() // the footer hint truncates first
     }
 }
 

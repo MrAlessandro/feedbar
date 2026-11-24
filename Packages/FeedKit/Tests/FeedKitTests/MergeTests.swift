@@ -93,4 +93,23 @@ import Testing
         #expect(snapshot.items.allSatisfy { $0.isRead })
         #expect(snapshot.items.count == 2, "recent items that left the feed are kept")
     }
+
+    @Test func itemsOlderThanTheReadLifetimeArriveRead() {
+        var snapshot = StoreSnapshot()
+        FeedMerger.merge(
+            [parsed("old", published: utc(2024, 9, 1)), parsed("recent", published: utc(2024, 11, 1)), parsed("undated")],
+            feedID: feedID, into: &snapshot, now: now
+        )
+        let readState = Dictionary(uniqueKeysWithValues: snapshot.items.map { ($0.title, $0.isRead) })
+        #expect(readState == ["old": true, "recent": false, "undated": false])
+    }
+
+    @Test func incompleteDocumentsDontDropReadItems() {
+        var snapshot = StoreSnapshot(items: [makeItem("old-read", feedID: feedID, published: utc(2024, 9, 1), isRead: true)])
+        let empty = FeedMerger.merge([], feedID: feedID, into: &snapshot, now: now, documentIsComplete: false)
+        #expect(empty == .init(inserted: 0, changed: false))
+        let complete = FeedMerger.merge([parsed("new")], feedID: feedID, into: &snapshot, now: now)
+        #expect(complete.changed)
+        #expect(snapshot.items.map(\.title) == ["new"], "a complete document lets old read items go")
+    }
 }

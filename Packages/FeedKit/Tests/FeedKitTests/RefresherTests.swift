@@ -7,7 +7,7 @@ import Testing
     /// A store, a defaults suite and a refresher wired to the HTTP stub.
     struct Harness {
         let directory: TemporaryDirectory
-        let widgetState: TemporaryWidgetState
+        let widgetState: WidgetState
         let store: FeedStore
         let refresher: FeedRefresher
         let clock: Clock
@@ -20,21 +20,20 @@ import Testing
 
         init(maxResponseBytes: Int = 5 * 1024 * 1024) throws {
             directory = try TemporaryDirectory()
-            widgetState = TemporaryWidgetState()
+            widgetState = .inMemory()
             store = FeedStore(directory: directory.url)
             let clock = Clock()
             self.clock = clock
             refresher = FeedRefresher(
                 store: store,
                 fetcher: StubURLProtocol.makeFetcher(maxResponseBytes: maxResponseBytes),
-                state: widgetState.state,
+                state: widgetState,
                 now: { clock.now }
             )
         }
 
         func cleanUp() {
             directory.remove()
-            widgetState.remove()
         }
 
         @discardableResult
@@ -70,7 +69,7 @@ import Testing
         #expect(saved.lastFetchedAt == harness.clock.now)
         #expect(saved.nextFetchAt == harness.clock.now.addingTimeInterval(30 * 60))
         #expect(snapshot.items.count == 2)
-        #expect(harness.widgetState.state.lastSuccessfulRefresh == harness.clock.now)
+        #expect(harness.widgetState.lastSuccessfulRefresh == harness.clock.now)
     }
 
     @Test func feedsAreNotPolledBeforeTheyAreDue() async throws {
@@ -122,7 +121,7 @@ import Testing
         #expect(saved.consecutiveFailures == 1)
         #expect(saved.lastError?.contains("500") == true)
         #expect(saved.nextFetchAt == harness.clock.now.addingTimeInterval(30 * 60))
-        #expect(harness.widgetState.state.lastSuccessfulRefresh == nil)
+        #expect(harness.widgetState.lastSuccessfulRefresh == nil)
 
         harness.clock.advance(30 * 60)
         let second = await harness.refresher.refresh()
@@ -187,8 +186,90 @@ import Testing
 
         let snapshot = try harness.store.load()
         #expect(snapshot.feed(id: fastFeed.id)?.lastFetchedAt != nil)
-        let untouched = try #require(snapshot.feed(id: slowFeed.id))
-        #expect(untouched.consecutiveFailures == 0 && untouched.lastError == nil && untouched.nextFetchAt == nil)
+        let cutOff = try #require(snapshot.feed(id: slowFeed.id))
+        #expect(cutOff.consecutiveFailures == 0 && cutOff.lastError == nil, "not a failure")
+        #expect(cutOff.nextFetchAt == harness.clock.now.addingTimeInterval(30 * 60), "but the request was sent: next poll after an interval")
+
+        // A second refresh right away (e.g. the widget reloading after a button tap) must not poll it again.
+        _ = await harness.refresher.refresh(deadline: .milliseconds(200))
+        #expect(StubURLProtocol.requests(for: slow).count == 1)
+    }
+
+    @Test func overlappingRefreshesPollEachFeedOnce() async throws {
+        let harness = try Harness()
+        defer { harness.cleanUp() }
+        let host = StubURLProtocol.register { _ in
+            var response = StubResponse.ok(Self.rss(["a"]))
+            response.delay = 0.3
+            return response
+        }
+        try harness.addFeed(URL(string: "https://\(host)/feed")!)
+
+        async let first = harness.refresher.refresh()
+        async let second = harness.refresher.refresh()
+        let results = await [first, second]
+        #expect(results.map(\.attempted).sorted() == [0, 1])
+        #expect(StubURLProtocol.requests(for: host).count == 1)
+    }
+
+    @Test func feedsNeverStartedBeforeTheDeadlineStayDue() async throws {
+        let harness = try Harness()
+        defer { harness.cleanUp() }
+        let host = StubURLProtocol.register { _ in StubResponse(hang: true) }
+        for index in 0..<6 {
+            try harness.addFeed(URL(string: "https://\(host)/feed\(index)")!)
+        }
+        let result = await harness.refresher.refresh(deadline: .milliseconds(300))
+        #expect(result.attempted == FeedRefresher.maxConcurrentFetches)
+
+        let schedule = try harness.store.load().feeds.map(\.nextFetchAt)
+        #expect(schedule.filter { $0 == nil }.count == 6 - FeedRefresher.maxConcurrentFetches, "unstarted claims are released")
+        #expect(schedule.filter { $0 == harness.clock.now.addingTimeInterval(30 * 60) }.count == FeedRefresher.maxConcurrentFetches)
+    }
+
+    @Test func offlineLeavesFeedsDue() async throws {
+        let harness = try Harness()
+        defer { harness.cleanUp() }
+        let host = StubURLProtocol.register { _ in StubResponse(error: .notConnectedToInternet) }
+        let feed = try harness.addFeed(URL(string: "https://\(host)/feed")!)
+
+        let result = await harness.refresher.refresh()
+        #expect(result.offline == 1 && result.failed == 0 && !result.changed)
+        let saved = try #require(try harness.store.load().feed(id: feed.id))
+        #expect(saved.consecutiveFailures == 0 && saved.lastError == nil && saved.nextFetchAt == nil)
+    }
+
+    /// One new item and five old ones, all read; then a broken or empty document; then the full one again.
+    @Test(arguments: [
+        "<rss version=\"2.0\"><channel><title>T</title><item><title>New</title><guid>new</guid></item><item><title>Broken",
+        "<rss version=\"2.0\"><channel><title>T</title></channel></rss>",
+    ])
+    func readItemsSurviveTruncatedAndEmptyDocuments(_ degraded: String) async throws {
+        let harness = try Harness()
+        defer { harness.cleanUp() }
+        let oldItems = (1...5).map { "<item><title>Old\($0)</title><guid>old\($0)</guid><pubDate>Sun, 01 Sep 2024 10:00:00 GMT</pubDate></item>" }
+        let full = Data("<rss version=\"2.0\"><channel><title>T</title><item><title>New</title><guid>new</guid></item>\(oldItems.joined())</channel></rss>".utf8)
+        let phase = OSAllocatedUnfairLock(initialState: 0)
+        let host = StubURLProtocol.register { _ in
+            phase.withLock { $0 } == 1 ? .ok(Data(degraded.utf8), headers: ["ETag": "\"broken\""]) : .ok(full, headers: ["ETag": "\"full\""])
+        }
+        let feed = try harness.addFeed(URL(string: "https://\(host)/feed")!)
+
+        _ = await harness.refresher.refresh(force: true)
+        try harness.store.mutate { $0.setRead(true, itemIDs: $0.items.map(\.id)) }
+
+        phase.withLock { $0 = 1 }
+        _ = await harness.refresher.refresh(force: true)
+        let afterDegraded = try harness.store.load()
+        #expect(afterDegraded.items.count == 6, "nothing dropped for missing from an incomplete document")
+        if degraded.hasSuffix("Broken") {
+            #expect(afterDegraded.feed(id: feed.id)?.etag == nil, "a truncated document isn't cached")
+        }
+
+        phase.withLock { $0 = 2 }
+        let restored = await harness.refresher.refresh(force: true)
+        #expect(restored.newItems == 0)
+        #expect(try harness.store.load().items.allSatisfy { $0.isRead })
     }
 
     @Test func restrictsToRequestedFeeds() async throws {
@@ -202,7 +283,7 @@ import Testing
         let result = await harness.refresher.refresh(feeds: [first.id])
         #expect(result.attempted == 1)
         #expect(StubURLProtocol.requests(for: two).isEmpty)
-        #expect(harness.widgetState.state.lastSuccessfulRefresh == nil, "only full refreshes count as global")
+        #expect(harness.widgetState.lastSuccessfulRefresh == nil, "only full refreshes count as global")
     }
 
     @Test func fetchesAtMostFourFeedsAtOnce() async throws {

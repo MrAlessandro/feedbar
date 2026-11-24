@@ -28,18 +28,23 @@ struct TemporaryDirectory {
     }
 }
 
-/// A `WidgetState` backed by a throwaway defaults suite.
-struct TemporaryWidgetState {
-    let state: WidgetState
+/// In-memory `WidgetState` storage, so tests never write preference files.
+final class MemoryStorage: KeyValueStorage, @unchecked Sendable {
+    private let lock = NSLock()
+    private var values: [String: Any] = [:]
 
-    init() {
-        state = WidgetState(suiteName: "FeedKitTests-\(UUID().uuidString)")
+    func value(forKey key: String) -> Any? {
+        lock.withLock { values[key] }
     }
 
-    func remove() {
-        if let suiteName = state.suiteName {
-            UserDefaults().removePersistentDomain(forName: suiteName)
-        }
+    func setValue(_ value: Any?, forKey key: String) {
+        lock.withLock { values[key] = value }
+    }
+}
+
+extension WidgetState {
+    static func inMemory() -> WidgetState {
+        WidgetState(storage: MemoryStorage())
     }
 }
 

@@ -32,6 +32,12 @@ import Testing
         ("Tue, 05 Nov 2024 01:05:00 -0800", reference),
         ("Thu, 05 Sept 2024 09:05:00 GMT", utc(2024, 9, 5, 9, 5)),
         ("Tue, 05 Nov 2024 09:05:00.000 GMT", reference),
+        ("Fri, 05 Jul 2024 10:00:00 CEST", utc(2024, 7, 5, 8)),
+        ("Fri, 05 Jul 2024 10:00:00 CET", utc(2024, 7, 5, 9)),
+        ("Fri, 05 Jul 2024 10:00:00 BST", utc(2024, 7, 5, 9)),
+        ("Fri, 05 Jul 2024 10:00:00 EEST", utc(2024, 7, 5, 7)),
+        ("Fri, 05 Jul 2024 19:00:00 AEST", utc(2024, 7, 5, 9)),
+        ("Tue, 05 Nov 2024 09:05:00 XYZ", reference),
     ])
     func rfc822(_ input: String, _ expected: Date) {
         #expect(DateParsing.date(from: input) == expected)
@@ -49,6 +55,7 @@ import Testing
         ("2024-11-05 09:05:00", reference),
         ("2024-11-05T09:05Z", reference),
         ("2024-11-05t09:05:00z", reference),
+        ("2024-11-05 11:05:00 +0200", reference),
         ("2024-11-05", utc(2024, 11, 5)),
     ])
     func iso8601(_ input: String, _ expected: Date) throws {

@@ -16,6 +16,8 @@ public struct ParsedFeed: Sendable, Hashable {
     public var ttlMinutes: Int?
     /// In document order.
     public var items: [ParsedItem]
+    /// The XML was malformed and only the items before the error were read.
+    public var isPartial = false
 }
 
 public struct ParsedItem: Sendable, Hashable {

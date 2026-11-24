@@ -113,9 +113,7 @@ import Testing
 
 @Suite struct WidgetStateTests {
     @Test func refreshIntervalDefaultsAndValidates() {
-        let temporary = TemporaryWidgetState()
-        defer { temporary.remove() }
-        let state = temporary.state
+        let state = WidgetState.inMemory()
         #expect(state.refreshIntervalMinutes == 30)
         state.setRefreshIntervalMinutes(15)
         #expect(state.refreshInterval == 15 * 60)
@@ -124,9 +122,7 @@ import Testing
     }
 
     @Test func pagesExpire() {
-        let temporary = TemporaryWidgetState()
-        defer { temporary.remove() }
-        let state = temporary.state
+        let state = WidgetState.inMemory()
         let now = utc(2024, 11, 5, 12)
         #expect(state.page(for: "all", now: now) == 0)
         state.setPage(2, for: "all", now: now)
@@ -138,11 +134,10 @@ import Testing
     }
 
     @Test func lastSuccessfulRefreshRoundTrips() {
-        let temporary = TemporaryWidgetState()
-        defer { temporary.remove() }
-        #expect(temporary.state.lastSuccessfulRefresh == nil)
+        let state = WidgetState.inMemory()
+        #expect(state.lastSuccessfulRefresh == nil)
         let date = utc(2024, 11, 5, 12)
-        temporary.state.setLastSuccessfulRefresh(date)
-        #expect(temporary.state.lastSuccessfulRefresh == date)
+        state.setLastSuccessfulRefresh(date)
+        #expect(state.lastSuccessfulRefresh == date)
     }
 }

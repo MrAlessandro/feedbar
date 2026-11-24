@@ -48,7 +48,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    /// Refreshes due feeds when connectivity comes back (unsatisfied → satisfied).
+    /// Tracks connectivity, and refreshes due feeds when it comes back (unsatisfied → satisfied).
     private func observeNetwork() {
         let monitor = NWPathMonitor()
         let previousStatus = OSAllocatedUnfairLock<NWPath.Status?>(initialState: nil)
@@ -57,8 +57,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 defer { status = path.status }
                 return status
             }
-            guard path.status == .satisfied, let previous, previous != .satisfied else { return }
-            Task { @MainActor in self?.model.refreshSoon(reason: "network available") }
+            let isAvailable = path.status == .satisfied
+            let cameBack = isAvailable && previous != nil && previous != .satisfied
+            Task { @MainActor in
+                guard let model = self?.model else { return }
+                model.isNetworkAvailable = isAvailable
+                if cameBack { model.refreshSoon(reason: "network available") }
+            }
         }
         monitor.start(queue: DispatchQueue(label: "FeedBar.network", qos: .utility))
         pathMonitor = monitor

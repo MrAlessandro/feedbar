@@ -75,15 +75,22 @@ public enum DateParsing {
         return (hour, minute, second)
     }
 
+    /// Minutes east of GMT. Each abbreviation names one fixed offset (CEST is always +2), unlike
+    /// `TimeZone(abbreviation:)`, which maps to a region and applies today's daylight saving.
+    /// Ambiguous abbreviations (IST) are left out; unknown names are read as GMT.
     private static let namedZones: [String: Int] = [
-        "GMT": 0, "UT": 0, "UTC": 0, "Z": 0,
-        "EST": -5, "EDT": -4, "CST": -6, "CDT": -5, "MST": -7, "MDT": -6, "PST": -8, "PDT": -7,
+        "GMT": 0, "UT": 0, "UTC": 0, "Z": 0, "WET": 0,
+        "EST": -300, "EDT": -240, "CST": -360, "CDT": -300, "MST": -420, "MDT": -360, "PST": -480, "PDT": -420,
+        "AKST": -540, "AKDT": -480, "HST": -600, "AST": -240, "ADT": -180, "NST": -210, "NDT": -150,
+        "WEST": 60, "BST": 60, "CET": 60, "CEST": 120, "MET": 60, "MEST": 120, "EET": 120, "EEST": 180, "MSK": 180,
+        "SGT": 480, "HKT": 480, "AWST": 480, "JST": 540, "KST": 540,
+        "ACST": 570, "ACDT": 630, "AEST": 600, "AEDT": 660, "NZST": 720, "NZDT": 780,
     ]
 
     /// Seconds east of GMT for `+hhmm`, `+hh:mm`, `+hh`, `GMT+hhmm` or a zone name.
     private static func zoneOffset(_ token: String) -> Int? {
         var zone = token.uppercased().trimmingCharacters(in: CharacterSet(charactersIn: "()"))
-        if let hours = namedZones[zone] { return hours * 3600 }
+        if let minutes = namedZones[zone] { return minutes * 60 }
         for prefix in ["GMT", "UTC", "UT"] where zone.hasPrefix(prefix + "+") || zone.hasPrefix(prefix + "-") {
             zone.removeFirst(prefix.count)
             break
@@ -98,8 +105,7 @@ public enum DateParsing {
             guard minutes < 60 else { return nil }
             return (sign == "-" ? -1 : 1) * (hours * 3600 + minutes * 60)
         }
-        guard zone.count >= 3, zone.allSatisfy(\.isLetter) else { return nil }
-        return TimeZone(abbreviation: zone)?.secondsFromGMT()
+        return nil
     }
 
     // MARK: - ISO 8601 / RFC 3339
@@ -109,7 +115,7 @@ public enum DateParsing {
         return utf8.count == 5 && utf8[0..<4].allSatisfy { (48...57).contains($0) } && utf8[4] == UInt8(ascii: "-")
     }
 
-    /// `yyyy-MM-dd[(T| )HH:mm[:ss[.fff…]]][Z | ±hh[:mm] | ±hhmm]`; no zone means UTC.
+    /// `yyyy-MM-dd[(T| )HH:mm[:ss[.fff…]]][ ][Z | ±hh[:mm] | ±hhmm]`; no zone means UTC.
     static func iso8601(_ string: String) -> Date? {
         var scanner = ByteScanner(string)
         guard let year = scanner.number(digits: 4), scanner.consume("-"),
@@ -134,6 +140,7 @@ public enum DateParsing {
                     millis = Int(String(fraction.prefix(3)).padding(toLength: 3, withPad: "0", startingAt: 0)) ?? 0
                 }
             }
+            scanner.skipSpaces() // "2024-11-05 09:05:00 +0200", common in PHP-generated feeds
             if scanner.consume("Z") || scanner.consume("z") {
                 offset = 0
             } else if let sign = scanner.sign() {
@@ -204,6 +211,10 @@ private struct ByteScanner {
         let start = index
         while index < bytes.count, (48...57).contains(bytes[index]) { index += 1 }
         return String(decoding: bytes[start..<index], as: UTF8.self)
+    }
+
+    mutating func skipSpaces() {
+        while index < bytes.count, bytes[index] == 32 { index += 1 }
     }
 
     mutating func sign() -> Int? {

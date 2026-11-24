@@ -14,6 +14,13 @@ struct FeedEntity: AppEntity {
         title = feed.displayTitle
     }
 
+    /// Stands in for a feed that was removed, so a widget configured for it can say so instead of
+    /// quietly falling back to all feeds.
+    init(removedFeedID id: UUID) {
+        self.id = id
+        title = "Removed Feed"
+    }
+
     var displayRepresentation: DisplayRepresentation {
         DisplayRepresentation(title: "\(title)")
     }
@@ -22,8 +29,8 @@ struct FeedEntity: AppEntity {
 struct FeedEntityQuery: EntityQuery {
     func entities(for identifiers: [FeedEntity.ID]) async throws -> [FeedEntity] {
         let feeds = try AppGroup.store().load().feeds
-        return identifiers.compactMap { id in
-            feeds.first { $0.id == id }.map(FeedEntity.init(feed:))
+        return identifiers.map { id in
+            feeds.first { $0.id == id }.map(FeedEntity.init(feed:)) ?? FeedEntity(removedFeedID: id)
         }
     }
 

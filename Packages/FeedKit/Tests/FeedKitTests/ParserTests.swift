@@ -113,8 +113,8 @@ import Testing
         #expect(feed.items[0].summary == "Non breaking\u{2026}", "script, style and comments removed")
         #expect(feed.items[1].title == "AT&T \u{2014} \u{2014} numeric", "C1 control from &#151; mapped as Windows-1252")
         #expect(feed.items[1].summary == "Escaped <markup>")
-        #expect(feed.items[2].title == "Double escaped")
-        #expect(feed.items[2].summary == "Double-escaped body")
+        #expect(feed.items[2].title == "Double <p>escaped</p>", "escaped tags in titles are meant literally")
+        #expect(feed.items[2].summary == "Double-escaped body", "double-escaped markup in summaries is stripped")
     }
 
     @Test func repairsHTMLEntitiesAndBareAmpersands() throws {
@@ -184,6 +184,65 @@ import Testing
         let feed = try Fixture.parse("unsafe-links.xml")
         #expect(feed.siteURL == nil)
         #expect(feed.items.allSatisfy { $0.url == nil })
+    }
+
+    @Test func entitiesSurviveADoctype() throws {
+        // With a DOCTYPE, libxml2 silently drops entities it doesn't know instead of failing.
+        let xml = """
+        <?xml version="1.0"?>
+        <!DOCTYPE rss PUBLIC "-//Netscape Communications//DTD RSS 0.91//EN" "http://my.netscape.com/publish/formats/rss-0.91.dtd">
+        <rss version="0.91"><channel><title>Caf&eacute; &copy; 2024</title><link>https://dtd.example.com/</link>
+        <item><title>Item&nbsp;one</title><link>https://dtd.example.com/1</link></item></channel></rss>
+        """
+        let feed = try FeedParser().parse(Data(xml.utf8), baseURL: URL(string: "https://dtd.example.com/rss")!)
+        #expect(feed.title == "Café © 2024")
+        #expect(feed.items.first?.title == "Item one")
+        #expect(!feed.isPartial)
+    }
+
+    @Test func documentsDeclaringEntitiesAreRejected() {
+        let payload = String(repeating: "A", count: 10_000)
+        let references = String(repeating: "&big;", count: 10_000)
+        let xml = """
+        <?xml version="1.0"?>
+        <!DOCTYPE rss [<!ENTITY big "\(payload)">]>
+        <rss version="2.0"><channel><title>T</title><item><title>\(references)</title></item></channel></rss>
+        """
+        let started = ContinuousClock.now
+        #expect(throws: FeedParserError.self) {
+            try FeedParser().parse(Data(xml.utf8), baseURL: URL(string: "https://x.example.com")!)
+        }
+        #expect(ContinuousClock.now - started < .seconds(1))
+    }
+
+    @Test func escapedTagsInTitlesAreKept() throws {
+        let xml = """
+        <rss version="2.0"><channel><title>T</title>
+        <item><title>Use &amp;lt;div&amp;gt; sparingly</title><link>https://x.example.com/1</link>
+        <description>&amp;lt;p&amp;gt;Double-escaped&amp;lt;/p&amp;gt;</description></item>
+        </channel></rss>
+        """
+        let item = try #require(try FeedParser().parse(Data(xml.utf8), baseURL: URL(string: "https://x.example.com")!).items.first)
+        #expect(item.title == "Use <div> sparingly")
+        #expect(item.summary == "Double-escaped")
+    }
+
+    @Test func jsonFeedToleratesFieldsOfTheWrongType() throws {
+        let json = """
+        {"version": "https://jsonfeed.org/version/1", "title": "T", "author": "Jane", "home_page_url": 42,
+         "items": [{"id": "1", "title": "A", "author": "Joe", "url": ["not", "a", "string"]}, {"id": "2", "title": "B"}]}
+        """
+        let feed = try FeedParser().parse(Data(json.utf8), baseURL: URL(string: "https://json.example.com/feed.json")!)
+        #expect(feed.items.map(\.title) == ["A", "B"])
+        #expect(feed.items[0].author == "Joe")
+        #expect(feed.items[0].url == nil)
+        #expect(feed.items[1].author == "Jane")
+        #expect(feed.siteURL == nil)
+    }
+
+    @Test func partialParsesAreFlagged() throws {
+        #expect(try Fixture.parse("malformed-partial.xml").isPartial)
+        #expect(try !Fixture.parse("rss2.xml").isPartial)
     }
 
     @Test func relativeLinksFallBackToTheFeedURL() throws {

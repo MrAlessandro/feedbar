@@ -29,7 +29,7 @@ public struct FetchResponse: Sendable {
     public var statusCode: Int
     /// The URL that finally answered (after any redirects).
     public var finalURL: URL
-    /// Set when the request went through an unbroken chain of permanent redirects (301/308).
+    /// Where the feed has moved, when the request was answered with permanent redirects (301/308).
     public var permanentRedirectURL: URL?
     public var etag: String?
     public var lastModified: String?
@@ -48,6 +48,25 @@ public struct FetchError: Error, Sendable, LocalizedError {
     public var kind: Kind
     /// From `Retry-After` on 429/503.
     public var retryAfter: Date?
+    /// The system's description of a network error, e.g. "The request timed out."
+    public var message: String?
+
+    public init(kind: Kind, retryAfter: Date? = nil, message: String? = nil) {
+        self.kind = kind
+        self.retryAfter = retryAfter
+        self.message = message
+    }
+
+    /// This Mac has no connection at all, so the request never reached a server. Says nothing
+    /// about the feed: callers must not count it as a feed failure.
+    public var isOffline: Bool {
+        if case .network(let code) = kind { return Self.offlineCodes.contains(code) }
+        return false
+    }
+
+    private static let offlineCodes: Set<URLError.Code> = [
+        .notConnectedToInternet, .dataNotAllowed, .internationalRoamingOff, .callIsActive,
+    ]
 
     public var errorDescription: String? {
         switch kind {
@@ -56,7 +75,7 @@ public struct FetchError: Error, Sendable, LocalizedError {
         case .tooLarge(let limit):
             "The feed is larger than \(ByteCountFormatter.string(fromByteCount: Int64(limit), countStyle: .file))."
         case .network(let code):
-            URLError(code).localizedDescription
+            message ?? URLError(code).localizedDescription
         case .invalidResponse:
             "The server sent an invalid response."
         }
@@ -86,7 +105,8 @@ public final class FeedFetcher: Sendable {
     private let session: URLSession
 
     /// - Parameter sessionConfiguration: Base configuration (tests inject `protocolClasses` here).
-    ///   Timeouts, caching and cookies are always overridden.
+    ///   Timeouts and caching are always overridden. With the default ephemeral configuration,
+    ///   cookies live in memory for the fetcher's lifetime only.
     public init(configuration: Configuration = Configuration(), sessionConfiguration: URLSessionConfiguration = .ephemeral) {
         self.configuration = configuration
         let sessionConfiguration = sessionConfiguration.copy() as! URLSessionConfiguration
@@ -180,7 +200,7 @@ public final class FeedFetcher: Sendable {
         if error is CancellationError { return error }
         if let urlError = error as? URLError {
             if urlError.code == .cancelled, Task.isCancelled { return CancellationError() }
-            return FetchError(kind: .network(urlError.code))
+            return FetchError(kind: .network(urlError.code), message: urlError.localizedDescription)
         }
         return FetchError(kind: .network(.unknown))
     }
@@ -191,7 +211,8 @@ public final class FeedFetcher: Sendable {
         var maxAge: TimeInterval?
         for directive in header.lowercased().split(separator: ",") {
             let parts = directive.split(separator: "=", maxSplits: 1).map { $0.trimmingCharacters(in: .whitespaces) }
-            switch parts[0] {
+            guard let name = parts.first else { continue } // e.g. a stray "=" directive
+            switch name {
             case "no-cache", "no-store":
                 return nil
             case "max-age" where parts.count == 2:
@@ -211,10 +232,11 @@ public final class FeedFetcher: Sendable {
     }
 }
 
-/// Records whether a request was moved permanently.
+/// Records where a request was moved permanently.
 ///
-/// Only an unbroken chain of 301/308 responses from the original URL counts: a temporary
-/// redirect anywhere in the chain means the feed URL must not change.
+/// The new feed URL is the last URL reached through consecutive 301/308 responses from the
+/// original URL. The first temporary redirect ends that run: later hops, permanent or not, are
+/// relative to a temporary location. So A -301-> B -307-> C moves the feed to B.
 private final class RedirectTracker: NSObject, URLSessionTaskDelegate, Sendable {
     private struct State {
         var permanentURL: URL?

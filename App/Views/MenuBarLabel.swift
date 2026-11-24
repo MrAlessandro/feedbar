@@ -11,7 +11,11 @@ struct MenuBarLabel: View {
 
     var body: some View {
         label
-            .onChange(of: model.settingsRequests) {
+            // `initial: true` also catches a request made before the label first rendered (a
+            // `feedbar://app` URL that launched the app).
+            .onChange(of: model.isSettingsRequested, initial: true) {
+                guard model.isSettingsRequested else { return }
+                model.isSettingsRequested = false
                 NSApp.activate()
                 openSettings()
             }

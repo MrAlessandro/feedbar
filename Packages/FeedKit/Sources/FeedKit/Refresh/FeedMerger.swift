@@ -15,15 +15,23 @@ public enum FeedMerger {
     /// Upserts `parsedItems` (in document order) for one feed.
     ///
     /// Existing items keep `isRead` and `firstSeenAt`; their title, link, summary, author and date
-    /// are refreshed. Retention keeps at most `maxItemsPerFeed` items, newest first, and drops read
-    /// items older than 30 days. Items still present in the document are always kept, otherwise
-    /// they would be dropped and then re-added as unread on the next fetch.
+    /// are refreshed. New items that are already older than `readItemLifetime` arrive read: such
+    /// an item is either an old backlog entry or one that retention dropped and the feed lists
+    /// again, and neither should show up as unread.
+    ///
+    /// Retention keeps at most `maxItemsPerFeed` items, newest first, and drops read items older
+    /// than `readItemLifetime`. Items present in the document are always kept, otherwise they would
+    /// be dropped and then re-added on the next fetch.
+    ///
+    /// - Parameter documentIsComplete: Pass `false` for a truncated document or one with no items
+    ///   at all. Read items then aren't dropped for being missing from it.
     @discardableResult
     public static func merge(
         _ parsedItems: [ParsedItem],
         feedID: Feed.ID,
         into snapshot: inout StoreSnapshot,
-        now: Date
+        now: Date,
+        documentIsComplete: Bool = true
     ) -> Outcome {
         var seen = Set<FeedItem.ID>()
         var incoming: [(position: Int, id: FeedItem.ID, item: ParsedItem)] = []
@@ -40,6 +48,7 @@ public enum FeedMerger {
             incoming = Array(incoming.prefix(maxItemsPerFeed)).sorted { $0.position < $1.position }
         }
         let documentIDs = Set(incoming.map(\.id))
+        let readCutoff = now.addingTimeInterval(-readItemLifetime)
 
         let before = snapshot.items.filter { $0.feedID == feedID }
         var byID = Dictionary(before.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
@@ -64,18 +73,17 @@ public enum FeedMerger {
                     publishedAt: parsed.publishedAt,
                     // A millisecond apart per position keeps undated items in document order.
                     firstSeenAt: now.addingTimeInterval(-Double(offset) / 1000),
-                    isRead: false
+                    isRead: (parsed.publishedAt ?? now) < readCutoff
                 )
             }
         }
 
-        let readCutoff = now.addingTimeInterval(-readItemLifetime)
         var freeSlots = maxItemsPerFeed - documentIDs.count
         var kept: [FeedItem] = []
         for item in byID.values.sorted(by: FeedItem.displayOrder) {
             if documentIDs.contains(item.id) {
                 kept.append(item)
-            } else if freeSlots > 0, !(item.isRead && item.sortDate < readCutoff) {
+            } else if freeSlots > 0, !(documentIsComplete && item.isRead && item.sortDate < readCutoff) {
                 kept.append(item)
                 freeSlots -= 1
             }
