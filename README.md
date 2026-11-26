@@ -1,4 +1,4 @@
-# FeedBar
+<h1><img src="Branding/logo.svg" alt="FeedBar" width="360"></h1>
 
 A small native macOS menu bar reader for RSS 2.0, RSS 1.0 (RDF), Atom and JSON Feed, with WidgetKit
 widgets for the desktop and Notification Center.
@@ -37,6 +37,11 @@ open FeedBar.xcodeproj
 
 `FeedBar.xcodeproj` and `Config/Local.xcconfig` are git-ignored; `App/Info.plist`, `Widget/Info.plist`
 and the `.entitlements` files are generated from `project.yml` too, but kept in git.
+
+The app icon is `App/AppIcon.icon`, an Icon Composer document (open it with Icon Composer, which ships
+with Xcode); Xcode also builds the icon for macOS 14 and 15 from it. `Branding/` holds the logo
+(`logo.svg`), the chocolate bar on its own (`mark.svg`) and a 1024 px rendering of the app icon
+(`icon.png`).
 
 ## Build and test
 
