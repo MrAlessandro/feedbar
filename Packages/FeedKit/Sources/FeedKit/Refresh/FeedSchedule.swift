@@ -4,8 +4,11 @@ import Foundation
 public enum FeedSchedule {
     public static let baseBackoff: TimeInterval = 15 * 60
     public static let maxBackoff: TimeInterval = 6 * 60 * 60
-    /// Server hints (`<ttl>`, `max-age`, `Retry-After`) are honored up to this long.
-    public static let maxServerHint: TimeInterval = 24 * 60 * 60
+    /// `<ttl>` and `max-age` are honored up to this long, so a feed that asks to be read once a day is
+    /// still checked every two hours.
+    public static let maxFreshnessHint: TimeInterval = 2 * 60 * 60
+    /// `Retry-After`, sent with a 429 or 503, is honored up to this long.
+    public static let maxRetryAfter: TimeInterval = 24 * 60 * 60
 
     /// `min(15 min × 2^failures, 6 h)`, where `failures` includes the failure being scheduled.
     public static func backoff(consecutiveFailures failures: Int) -> TimeInterval {
@@ -21,7 +24,7 @@ public enum FeedSchedule {
         maxAge: TimeInterval?
     ) -> Date {
         let ttl = TimeInterval(max(ttlMinutes ?? 0, 0)) * 60
-        let hint = min(max(ttl, maxAge ?? 0), maxServerHint)
+        let hint = min(max(ttl, maxAge ?? 0), maxFreshnessHint)
         return now.addingTimeInterval(max(interval, hint))
     }
 
@@ -34,6 +37,6 @@ public enum FeedSchedule {
     ) -> Date {
         let next = now.addingTimeInterval(max(interval, backoff(consecutiveFailures: consecutiveFailures)))
         guard let retryAfter else { return next }
-        return max(next, min(retryAfter, now.addingTimeInterval(maxServerHint)))
+        return max(next, min(retryAfter, now.addingTimeInterval(maxRetryAfter)))
     }
 }

@@ -20,9 +20,9 @@ struct FeedWidgetView: View {
                 EmptyStateView(content: entry.content)
             }
         }
-        .containerBackground(for: .widget) {
-            Color(nsColor: .windowBackgroundColor)
-        }
+        // The standard widget fill rather than an AppKit color: the system archives the views and
+        // draws them in its own process.
+        .containerBackground(.fill.tertiary, for: .widget)
         .environment(\.locale, UILocale.current)
     }
 }

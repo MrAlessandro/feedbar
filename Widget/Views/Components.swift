@@ -3,15 +3,14 @@ import FeedKit
 import SwiftUI
 import WidgetKit
 
-/// Relative times that stay current between timeline reloads on macOS 15+ ("5 minutes ago"); on
-/// macOS 14 a compact string computed at the entry date.
+/// Relative times as of the entry date ("5m ago").
+///
+/// Not the self-updating `Text(.currentDate, format: .reference(to:))`: WidgetKit can't measure it.
+/// With `.fixedSize()`, which keeps times from truncating, it can leave the whole widget blank, and
+/// inside `ViewThatFits` it makes the smallest layout win.
 enum WidgetTime {
     static func relative(_ date: Date, reference: Date) -> Text {
-        if #available(macOS 15, *) {
-            Text(.currentDate, format: .reference(to: date, allowedFields: [.year, .month, .day, .hour, .minute], maxFieldCount: 1))
-        } else {
-            Text(RelativeTime.string(for: date, relativeTo: reference))
-        }
+        Text(RelativeTime.string(for: date, relativeTo: reference))
     }
 }
 

@@ -21,7 +21,8 @@ import Testing
         #expect(next(ttl: 60, maxAge: nil) == 60 * 60)
         #expect(next(ttl: nil, maxAge: 7200) == 7200)
         #expect(next(ttl: 90, maxAge: 3600) == 90 * 60)
-        #expect(next(ttl: nil, maxAge: 10 * 86400) == 86400, "server hints are capped at a day")
+        #expect(next(ttl: 1440, maxAge: nil) == 2 * 3600, "a once-a-day ttl is still checked every two hours")
+        #expect(next(ttl: nil, maxAge: 10 * 86400) == 2 * 3600, "max-age is capped at two hours too")
     }
 
     @Test func failureUsesBackoffAndRetryAfter() {
@@ -34,7 +35,7 @@ import Testing
         #expect(next(failures: 1, interval: 60 * 60) == 60 * 60, "never sooner than the interval")
         #expect(next(failures: 1, retryAfter: now.addingTimeInterval(3 * 3600)) == 3 * 3600)
         #expect(next(failures: 1, retryAfter: now.addingTimeInterval(60)) == 30 * 60)
-        #expect(next(failures: 1, retryAfter: now.addingTimeInterval(5 * 86400)) == 86400)
+        #expect(next(failures: 1, retryAfter: now.addingTimeInterval(5 * 86400)) == 86400, "Retry-After is honored for up to a day")
     }
 
     @Test func parsesCacheControl() {

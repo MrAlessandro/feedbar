@@ -90,7 +90,7 @@ Widget/            Provider (AppIntentTimelineProvider) · family views
 - **Shared defaults.** The App Group's `UserDefaults` suite (`WidgetState`) holds the refresh interval,
   the time of the last successful refresh of all feeds, and each widget configuration's page.
 - **Polling.** Each feed has a `nextFetchAt`, never sooner than the refresh interval. RSS `<ttl>` and
-  `Cache-Control: max-age` can push it later (capped at a day). After failures it backs off:
+  `Cache-Control: max-age` can push it later (by up to two hours). After failures it backs off:
   `min(15 min × 2^failures, 6 h)`, never sooner than the interval, and later still if the server sent
   `Retry-After` on a 429 or 503. Requests are conditional (`If-None-Match` / `If-Modified-Since`), so a
   `304` costs almost nothing. A `301`/`308` updates the stored feed URL. Responses are capped at 5 MB,
@@ -113,7 +113,10 @@ Widget/            Provider (AppIntentTimelineProvider) · family views
   If the app's last full refresh is older than two intervals, the app probably isn't running, so the
   provider first refreshes the configured feeds itself (best effort, 8-second deadline). Views never
   touch the network. Each row uses the most detailed layout that fits the space WidgetKit gives it (two
-  lines, one line, or title and time side by side), because widget sizes vary between Macs.
+  lines, one line, or title and time side by side), because widget sizes vary between Macs. Times are
+  relative to when the entry was built, so they can lag by up to one interval. Self-updating date text
+  (`Text(.currentDate, format: .reference(to:))`) isn't used: WidgetKit can't measure it, and with
+  `.fixedSize()` it can leave the whole widget blank.
 - **Keeping everything in sync.** Every snapshot the app shows passes through one place. That place
   ignores loads older than what's on screen, and reloads widget timelines when something visible changed:
   new or updated items, read state, feed names or error state, the feed list. For a refresh this is the
@@ -191,7 +194,6 @@ Widget/            Provider (AppIntentTimelineProvider) · family views
 | Page state key = feed id or `all` | The key also encodes *Unread Only* (`all+unread`, `<uuid>+unread`). Page selections expire after 15 minutes. Only large and extra-large widgets, which have paging controls, use it. | Unread-only and regular widgets list different items. Without expiry, a widget left on page 3 would hide new headlines indefinitely. |
 | `ChangePageIntent(direction:configKey:)` | Adds `currentPage`. | The stored page can be out of range after items disappear (the provider clamps it), so the next page is computed from the page the user actually saw. |
 | Refresh button in the medium header | Large and extra-large headers have it too. | Consistency. |
-| Relative item times | Live "5 minutes ago" on macOS 15+ (`Text(.currentDate, format: .reference(to:))`). macOS 14 shows times as of the last reload. | With one entry per interval, static relative times would be up to 30 minutes off. |
 | Intents don't call `reloadTimelines` | They don't. The app reloads the *other* widgets when a widget's change is visible. | WidgetKit reloads only the tapped widget, so other widgets (e.g. a single-feed one) would show outdated read state. |
 | — | `NSAllowsArbitraryLoads` in both Info.plists. | Feed addresses come from the user, and many feeds are still served over plain HTTP. |
 | Log subsystem = app bundle id | A `FeedBarLogSubsystem` Info.plist key (set to `$(BUNDLE_ID_PREFIX).feedbar` in both targets). | The widget extension has its own bundle id. |
@@ -200,7 +202,8 @@ Widget/            Provider (AppIntentTimelineProvider) · family views
 | — | A shorter refresh interval applies after each feed's next fetch; a longer one applies at once. | Moving fetches earlier could poll sooner than a server's `max-age` allows, and `max-age` isn't stored. |
 | `feedbar://open` marks read | It marks read unless *Mark articles as read when opened* is off. | That setting describes opening an article, wherever the click came from. |
 | Configured feed resolved through `EntityQuery` | `entities(for:)` returns a "Removed Feed" entity for ids that no longer exist. | Otherwise a widget configured for a removed feed would quietly switch to all feeds instead of saying the feed is gone. |
-| — | Backoff counts the current failure, so the first retry is after 30 min. Server hints (ttl, max-age, Retry-After) are capped at 24 h. | Interpretation of `2^failures`; avoids absurd hints. |
+| — | Backoff counts the current failure, so the first retry is after 30 min. `Retry-After` is honored for up to 24 h. | Interpretation of `2^failures`; avoids absurd hints. |
+| `<ttl>` and `max-age` as lower bounds for `nextFetchAt` | Honored for up to 2 h. | A feed that asks to be read once a day (CERT-EU's advisories send `<ttl>1440</ttl>`) is still checked every two hours. |
 | — | The popover also has *Mark All Read*. | Mirrors the widget button. |
 | Optional unread badge (also listed in Phase 6) | Implemented with the other General settings in Phase 3. | It's one of the General settings in §7. |
 | Discovery: `<link rel="alternate">` with the three feed types | Also accepts `application/rdf+xml` (RSS 1.0) and `rel="feed"`. Plain `application/json` is ignored. One linked feed is added directly; several are offered in a picker. | WordPress links its REST API as `application/json` on every page, and that isn't a feed. |
